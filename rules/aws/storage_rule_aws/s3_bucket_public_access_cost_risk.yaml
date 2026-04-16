@@ -1,0 +1,43 @@
+rules:
+  - rule:
+      name: s3-bucket-public-access-cost-risk
+      description: >
+        Detects S3 buckets with Public Access Block settings disabled or with bucket policies
+        that allow anonymous access. Public buckets can incur unexpected egress costs from
+        unauthorized or unintended access. This is also an AWS Trusted Advisor security check.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: cost_visibility
+      source:
+        type: AWS Trusted Advisor + S3 Public Access Block Settings
+        check: Amazon S3 Bucket Permissions
+        tool: AWS Trusted Advisor / AWS Config (s3-bucket-public-read-prohibited)
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 Block Public Access settings are not fully enabled (BlockPublicAcls, IgnorePublicAcls,
+          BlockPublicPolicy, RestrictPublicBuckets not all true) OR bucket policy grants s3:GetObject
+          to Principal: "*"
+        parameters:
+          required_public_access_block:
+            BlockPublicAcls: true
+            IgnorePublicAcls: true
+            BlockPublicPolicy: true
+            RestrictPublicBuckets: true
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets with public access enabled that could cause unexpected data egress costs.
+          S3 data transfer out: $0.09/GB to internet (first 10 TB/month).
+          A publicly accessible bucket serving large files can generate unbounded egress charges.
+          Recommended actions:
+          (1) Enable all four S3 Block Public Access settings at the bucket and account level,
+          (2) If public access is intentional (e.g., static website), front with CloudFront
+              to control and cache egress — CloudFront data transfer is typically cheaper,
+          (3) Use AWS Config rule s3-bucket-public-read-prohibited to continuously audit,
+          (4) Set up AWS Budgets or Cost Anomaly Detection to alert on unexpected S3 data transfer spikes.
+        estimated_savings: Prevents unplanned egress costs ($0.09/GB) from unauthorized access.

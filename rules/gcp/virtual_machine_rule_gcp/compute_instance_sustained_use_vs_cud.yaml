@@ -1,0 +1,40 @@
+rules:
+  - rule:
+      name: compute-instance-sustained-use-vs-cud
+      description: Detects Compute Engine instances that are receiving Sustained Use Discounts (SUDs) and running almost all month, which are strong candidates for Committed Use Discounts (CUDs) to achieve deeper savings.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: rate_optimization
+      source:
+        type: Cloud Billing Export + GCP Recommender (CUD recommender)
+        tool: GCP Recommender / Cloud Billing
+        reference: https://cloud.google.com/billing/docs/how-to/cud-analysis-resource-based
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: >
+          Instance N1/N2 machine type has been running > 80% of the month for 3+ consecutive months
+          AND no CUD covers the instance's vCPU + memory resources
+        parameters:
+          monthly_usage_threshold_percent: 80
+          consecutive_months_evaluation: 3
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag instances running 80%+ of the month for 3+ months without CUD coverage.
+          These instances are paying on-demand rates with partial SUD credit,
+          when a 1-year CUD would provide deeper savings:
+            - On-demand N2 (post-SUD): ~25% discount
+            - 1-year resource CUD N2: ~57% discount total
+            - 3-year resource CUD N2: ~70% discount total
+          Note: SUDs do NOT stack with resource-based CUDs for the same machine type.
+          A CUD replaces rather than adds to the SUD.
+          Recommended actions:
+          (1) Review GCP Recommender CUD recommendations for specific resource commitments,
+          (2) Purchase 1-year resource-based CUDs for each stable machine family/region combo,
+          (3) For N1 workloads already getting SUD, migrate to N2 first (better base pricing)
+              then apply CUDs,
+          (4) Monitor CUD utilization monthly in the Cloud Billing console.
+        estimated_savings: Additional 30-45% on top of current SUD for committed workloads.

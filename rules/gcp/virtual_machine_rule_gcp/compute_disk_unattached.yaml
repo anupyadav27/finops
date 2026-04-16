@@ -1,0 +1,35 @@
+rules:
+  - rule:
+      name: compute-disk-unattached
+      description: Detects Compute Engine persistent disks in an unattached state (not associated with any instance). Unattached disks continue to bill at the full disk storage rate with no compute benefit.
+      cloud: gcp
+      provider: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Compute Engine API — disk.users field
+        tool: Cloud Asset Inventory / GCP Recommender (idle disk recommender)
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/idle-disk
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.users is empty (no instance references) AND disk.lastAttachTimestamp older than threshold
+        parameters:
+          min_unattached_days: 7
+        evaluate:
+          - field: metadata.attached
+            op: is_false
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine persistent disks unattached for more than 7 days.
+          GCP disk pricing: SSD PD ~$0.17/GB/month, Standard PD ~$0.04/GB/month.
+          Unattached disks also consume regional persistent disk quota unnecessarily.
+          Recommended actions:
+          (1) Identify the previous owner via disk.lastAttachTimestamp and labels,
+          (2) Create a snapshot for data recovery, then delete the disk:
+              gcloud compute disks delete DISK_NAME --zone=ZONE,
+          (3) GCP Recommender flags idle disks automatically — review the Idle Resources section,
+          (4) Enforce disk cleanup policies via Cloud Functions + Cloud Scheduler.
+        estimated_savings: SSD PD ~$0.17/GB/month × disk size per deleted disk.

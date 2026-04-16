@@ -1,0 +1,54 @@
+rules:
+  - rule:
+      name: s3-standard-storage-cold-data
+      description: >
+        Detects S3 buckets where a significant proportion of objects have not been accessed
+        for 90+ days but remain in S3 Standard storage. S3 Storage Class Analysis identifies
+        these objects as candidates for S3 Standard-IA, S3 Glacier Instant Retrieval, or
+        S3 Glacier Deep Archive, yielding substantial cost savings. This is aligned with
+        AWS Trusted Advisor's S3 bucket cost optimization checks.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: S3 Storage Class Analysis + AWS Trusted Advisor
+        tool: S3 Storage Class Analysis / S3 Storage Lens / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/analytics-storage-class.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 Storage Class Analysis shows > 50% of objects by size have not been accessed in 90+ days
+          AND storage class is STANDARD
+        parameters:
+          infrequent_access_days: 90
+          cold_data_percentage_threshold: 50
+          min_bucket_size_gb: 10
+        evaluate:
+          - field: metadata.last_accessed_days
+            op: gt
+            param: infrequent_access_days
+            on_null: skip
+          - field: metadata.size_gb
+            op: ge
+            param: min_bucket_size_gb
+            on_null: pass
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets where 50%+ of Standard storage data is cold (not accessed in 90+ days).
+          Storage class cost comparison:
+            - S3 Standard:                  $0.023/GB/month
+            - S3 Standard-IA:               $0.0125/GB/month  (+ $0.01/GB retrieval)
+            - S3 One Zone-IA:               $0.01/GB/month    (+ $0.01/GB retrieval, single AZ)
+            - S3 Glacier Instant Retrieval: $0.004/GB/month   (+ $0.03/GB retrieval)
+            - S3 Glacier Deep Archive:      $0.00099/GB/month (+ $0.02/GB retrieval, 12-48h restore)
+          Recommended actions:
+          (1) Enable S3 Storage Class Analysis on the bucket (free, results available after 30 days),
+          (2) Use the analysis results to define lifecycle transition rules,
+          (3) For archival data (compliance, backups): target Glacier Deep Archive,
+          (4) For occasionally accessed data (analytics, logs): target Standard-IA or Glacier Instant,
+          (5) Use S3 Batch Operations to move existing cold objects to cheaper storage classes.
+        estimated_savings: 46-96% on cold S3 data depending on target storage class.

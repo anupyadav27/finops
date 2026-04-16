@@ -1,0 +1,318 @@
+# Azure Managed Disk FinOps Cost Optimization Rules
+# Domain: FinOps — Cloud Cost Optimization
+# Scope: Azure Managed Disks — OS Disks, Data Disks, Snapshots, Disk SKU Optimization
+# Category Coverage:
+#   - Waste Elimination        (unattached disks, orphaned snapshots, stale disk exports)
+#   - Right-Sizing             (over-provisioned disk SKUs, IOPS/throughput headroom)
+#   - Rate Optimization        (SKU downgrade, bursting, disk reservations)
+#   - Cost Visibility          (tagging, cost attribution per disk tier)
+# Source: Azure Advisor, Azure Resource Graph, Azure Monitor, Azure Policy
+# Action: All rules use type: notify. Remediation is manual or automated via Azure Automation / Policy.
+
+rules:
+
+  - rule:
+      name: disk-unattached-managed-disk
+      description: >
+        Detects Azure Managed Disks in Unattached state — not associated with any Virtual
+        Machine NIC, VM attachment, or any resource. Unattached disks continue to bill at
+        the full disk tier rate with no compute benefit. Azure Advisor surfaces these under
+        Cost recommendations as high-impact items.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Advisor Cost Recommendation + Azure Resource Graph
+        recommendation_category: Cost
+        impact: High
+        tool: Azure Advisor / Azure Resource Graph / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/find-unattached-disks
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: properties.diskState is Unattached AND timeCreated older than threshold
+        parameters:
+          min_age_days: 7
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Azure Managed Disks in Unattached state for more than 7 days.
+          Azure Managed Disk monthly costs:
+            - Standard HDD E10 (128 GB):   ~$5.28/month
+            - Standard SSD E20 (512 GB):   ~$38.40/month
+            - Premium SSD P20 (512 GB):    ~$73.73/month
+            - Ultra Disk (1 TB, 2000 IOPS): ~$85.40/month
+          Recommended actions:
+          (1) Query all unattached disks via Azure Resource Graph:
+              Resources | where type == "microsoft.compute/disks"
+              | where properties.diskState == "Unattached",
+          (2) Review activity logs to identify the last attached VM and owning team,
+          (3) Create a snapshot of the disk as a safety backup, then delete the disk,
+          (4) Deploy Azure Policy with Deny effect or a Tag policy to mark disks
+              for cleanup review when they become unattached.
+        estimated_savings: Full disk tier monthly cost per unattached disk (up to $73.73+/month per Premium SSD 512 GB).
+
+  - rule:
+      name: disk-over-provisioned-sku-downgrade
+      description: >
+        Detects Azure Managed Disks using Premium SSD or Ultra Disk SKUs where the actual
+        IOPS and throughput usage is consistently below what a cheaper tier (e.g., Standard
+        SSD or Premium SSD v2) would provide. Azure Advisor surfaces disk SKU downgrade
+        recommendations when IOPS/throughput utilization is low.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Advisor Cost Recommendation + Azure Monitor Metrics
+        metrics:
+          - Composite Disk Read Operations/sec
+          - Composite Disk Write Operations/sec
+          - Disk Read Bytes/sec
+          - Disk Write Bytes/sec
+        tool: Azure Advisor / Azure Monitor / Azure Migrate
+        reference: https://learn.microsoft.com/en-us/azure/advisor/advisor-cost-recommendations
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: >
+          Disk SKU is Premium_LRS or UltraSSD_LRS AND average IOPS utilization < 20% AND
+          average throughput utilization < 20% over 14-day evaluation period
+        parameters:
+          iops_utilization_threshold_percent: 20
+          throughput_utilization_threshold_percent: 20
+          evaluation_period_days: 14
+          flagged_skus:
+            - Premium_LRS
+            - UltraSSD_LRS
+            - PremiumV2_LRS
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Premium SSD or Ultra Disk disks with consistently low IOPS and throughput usage
+          that could be served by a cheaper disk SKU.
+          Azure disk SKU pricing comparison (P20 / 512 GB):
+            - Ultra Disk (custom IOPS):    ~$85.40+/month (+ IOPS provisioning cost)
+            - Premium SSD P20 (512 GB):    ~$73.73/month
+            - Standard SSD E20 (512 GB):   ~$38.40/month   (48% cheaper than Premium SSD)
+            - Standard HDD S20 (512 GB):   ~$20.32/month   (72% cheaper than Premium SSD)
+          Recommended actions:
+          (1) Check Azure Advisor Cost recommendations for specific disk downgrade suggestions,
+          (2) Review disk metrics in Azure Monitor: Metrics → Disk → IOPS/Throughput,
+          (3) For OS disks running on Standard VMs, downgrade from Premium to Standard SSD,
+          (4) For data disks with bursty I/O needs, consider Premium SSD v2 (pay per IOPS),
+          (5) Stop the VM, change the disk SKU via Azure Portal or CLI:
+              az disk update --name DISK_NAME --sku Standard_LRS --resource-group RG_NAME.
+        estimated_savings: 48-72% on disk cost per right-sized disk.
+
+  - rule:
+      name: disk-stale-snapshot
+      description: >
+        Detects Azure Managed Disk snapshots older than the retention threshold that are not
+        part of an active Azure Backup vault, Recovery Services policy, or tagged for
+        intentional long-term retention. Manual snapshots accumulate storage costs indefinitely
+        without automated cleanup.
+      provider: azure
+      cloud: azure
+      resource: disk_snapshot
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Graph — snapshot timeCreated property
+        tool: Azure Resource Graph / Azure Backup / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/snapshot-copy-managed-disk
+      condition:
+        resource_type: Microsoft.Compute/snapshots
+        check: timeCreated older than retention threshold AND not linked to Azure Backup vault
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag disk snapshots older than 90 days not managed by Azure Backup.
+          Azure Snapshot pricing (LRS): ~$0.06/GB/month (only changed data is charged
+          after the first snapshot, but cumulative deltas grow over time).
+          Recommended actions:
+          (1) Enable Azure Backup (snapshot operational backup) for critical VMs to
+              manage lifecycle automatically with a defined retention policy,
+          (2) Query all old snapshots via Azure Resource Graph:
+              Resources | where type == "microsoft.compute/snapshots"
+              | where properties.timeCreated < ago(90d),
+          (3) Delete snapshots that fall outside the retention window and have no backup policy,
+          (4) Tag all manual snapshots with a snapshotReason and expiryDate label,
+          (5) Add an Azure Policy to deny snapshot creation without required tags.
+        estimated_savings: ~$0.06/GB/month per deleted snapshot (LRS); higher for GRS snapshots.
+
+  - rule:
+      name: disk-missing-cost-allocation-tags
+      description: >
+        Detects Azure Managed Disks missing mandatory cost allocation tags. In environments
+        with many VMs, disk costs (OS and data disks) can represent 20-40% of total compute
+        spend. Without tags on disks, it is impossible to attribute disk costs to teams,
+        applications, or cost centers in Azure Cost Management.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: cost_visibility
+      source:
+        type: Azure Policy Built-in / Azure Resource Graph
+        tool: Azure Policy / Azure Cost Management + Billing / Azure Resource Graph
+        reference: https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/cost-mgt-best-practices#tag-resources-for-better-cost-management
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: Disk resource is missing one or more required tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Application
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Azure Managed Disks missing mandatory cost allocation tags.
+          Disks are often auto-created by Azure (e.g., OS disks from VM deployment)
+          without inheriting VM tags, creating cost attribution gaps.
+          Recommended actions:
+          (1) Use Azure Policy with Audit or Deny effect to require tags on disk resources
+              (policy: Require a tag on resources),
+          (2) Use Azure Tag inheritance to propagate subscription/resource group tags to disks,
+          (3) Use Azure Automation or Resource Group tagging to retroactively tag disks,
+          (4) In IaC (Terraform/Bicep): always include tags in disk resource definitions,
+          (5) Enable Azure Cost Management tag coverage reports to track tagging progress.
+        estimated_savings: Indirect — enables accurate disk cost attribution and chargeback.
+
+  - rule:
+      name: disk-no-backup-policy
+      description: >
+        Detects Azure VM data disks above a size threshold that are not covered by an Azure
+        Backup policy. While this is primarily a resilience concern, unprotected disks that
+        suffer failures may incur large unexpected restore costs, additional disk charges for
+        recovery, and extended downtime costs. Azure Advisor surfaces low-cost backup
+        recommendations for unprotected disks.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: cost_visibility
+      source:
+        type: Azure Advisor High Availability Recommendation (cross-category cost impact)
+        tool: Azure Advisor / Azure Backup / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/backup/backup-azure-vms-introduction
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: >
+          Disk is a data disk (lun >= 0) AND size >= threshold AND
+          not protected by an Azure Backup vault policy
+        parameters:
+          min_disk_size_gb: 64
+          check_backup_vault: true
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag data disks not covered by an Azure Backup policy.
+          Azure Backup for VM disks:
+            - Standard policy: LRS backup retention, compressed snapshot billing,
+            - Enhanced policy: instant restore via operational snapshots (higher short-term cost),
+          Without backup, disk failure forces recreation from source data, introducing
+          unplanned recovery costs and downtime.
+          Recommended actions:
+          (1) Enable Azure Backup for VMs (protects all disks attached to the VM),
+          (2) Define backup policies with appropriate retention (daily/weekly/monthly),
+          (3) For cost-sensitive large disks, enable backup selective disk exclusion to skip
+              temporary/scratch data disks that don't need backup,
+          (4) Use Azure Policy to audit VMs without backup coverage and remediate at scale.
+        estimated_savings: Avoids unplanned recovery and recreation costs; backup cost is ~$0.005/GB/month.
+
+  - rule:
+      name: disk-premium-ssd-to-standard-ssd-dev-test
+      description: >
+        Detects Azure VMs tagged as non-production (dev, test, staging, sandbox) that have
+        Premium SSD disks attached. Dev/test workloads rarely require the high IOPS and low
+        latency guarantees of Premium SSD and can run cost-effectively on Standard SSD,
+        yielding immediate and significant savings with no performance impact on non-critical
+        environments.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Resource Manager — disk SKU + VM tag check
+        tool: Azure Resource Graph / Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/disks-types
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: >
+          Disk SKU is Premium_LRS AND attached VM has an Environment tag in non-prod list
+        parameters:
+          non_prod_environment_tags:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+          premium_sku: Premium_LRS
+          target_sku: StandardSSD_LRS
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Premium SSD disks attached to non-production VMs.
+          Standard SSD provides adequate I/O performance for dev/test workloads at
+          ~48% lower cost than Premium SSD for equivalent disk sizes.
+          Cost comparison (E20 vs P20, 512 GB):
+            - Premium SSD P20:    ~$73.73/month
+            - Standard SSD E20:   ~$38.40/month   (savings: ~$35.33/disk/month)
+          Recommended actions:
+          (1) Deallocate the VM, then change the disk SKU in the Azure Portal or CLI:
+              az disk update --name DISK_NAME --sku StandardSSD_LRS,
+          (2) Update Terraform/Bicep templates to use Standard_LRS or StandardSSD_LRS for non-prod,
+          (3) Apply an Azure Policy to enforce Standard SSD as maximum for non-prod environments,
+          (4) Collect disk metrics first to confirm the workload is not I/O sensitive.
+        estimated_savings: ~48% per disk — approximately $35/month per 512 GB disk downgraded.
+
+  - rule:
+      name: disk-orphaned-disk-export-uri
+      description: >
+        Detects Azure Managed Disks with an active Shared Access Signature (SAS) export URI
+        that has been active for an extended period. Long-lived SAS URIs generated for disk
+        exports (e.g., for download or cross-subscription copy) lock the disk and sometimes
+        indicate forgotten in-progress operations that hold up disk lifecycle management.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — disk accessState property
+        tool: Azure Resource Graph / Azure Monitor Activity Log
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/windows/disks-upload-vhd-to-managed-disk-powershell
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: properties.diskAccessId is not null AND accessState is ActiveSAS for > threshold
+        parameters:
+          max_sas_active_hours: 48
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Managed Disks with an active SAS URI for more than 48 hours.
+          While SAS-locked disks do not incur additional charges, they cannot be deleted,
+          resized, or attached while active. Forgotten SAS exports prevent cost optimization
+          actions like deletion or right-sizing of unattached disks.
+          Recommended actions:
+          (1) Check if the export operation is still in progress or has been completed/abandoned,
+          (2) Revoke the SAS URI for disks where the export is complete:
+              az disk revoke-access --name DISK_NAME --resource-group RG_NAME,
+          (3) Delete the disk if the export was completed and the disk is no longer needed,
+          (4) Use Azure Monitor activity log alerts to notify when disk SAS URIs are generated.
+        estimated_savings: Unblocks deletion of unused disks; enables right-sizing actions.

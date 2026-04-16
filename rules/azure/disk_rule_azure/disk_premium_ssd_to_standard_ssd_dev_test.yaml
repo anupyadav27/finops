@@ -1,0 +1,59 @@
+rules:
+  - rule:
+      name: disk-premium-ssd-to-standard-ssd-dev-test
+      description: >
+        Detects Azure VMs tagged as non-production (dev, test, staging, sandbox) that have
+        Premium SSD disks attached. Dev/test workloads rarely require the high IOPS and low
+        latency guarantees of Premium SSD and can run cost-effectively on Standard SSD,
+        yielding immediate and significant savings with no performance impact on non-critical
+        environments.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Resource Manager — disk SKU + VM tag check
+        tool: Azure Resource Graph / Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/disks-types
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: >
+          Disk SKU is Premium_LRS AND attached VM has an Environment tag in non-prod list
+        parameters:
+          non_prod_environment_tags:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+          premium_sku: Premium_LRS
+          target_sku: StandardSSD_LRS
+        evaluate:
+          - field: tags
+            op: env_tag_in
+            param: non_prod_environment_tags
+            tag_keys:
+              - Environment
+              - env
+          - field: metadata.sku
+            op: contains_any
+            values:
+              - Premium
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Premium SSD disks attached to non-production VMs.
+          Standard SSD provides adequate I/O performance for dev/test workloads at
+          ~48% lower cost than Premium SSD for equivalent disk sizes.
+          Cost comparison (E20 vs P20, 512 GB):
+            - Premium SSD P20:    ~$73.73/month
+            - Standard SSD E20:   ~$38.40/month   (savings: ~$35.33/disk/month)
+          Recommended actions:
+          (1) Deallocate the VM, then change the disk SKU in the Azure Portal or CLI:
+              az disk update --name DISK_NAME --sku StandardSSD_LRS,
+          (2) Update Terraform/Bicep templates to use Standard_LRS or StandardSSD_LRS for non-prod,
+          (3) Apply an Azure Policy to enforce Standard SSD as maximum for non-prod environments,
+          (4) Collect disk metrics first to confirm the workload is not I/O sensitive.
+        estimated_savings: ~48% per disk — approximately $35/month per 512 GB disk downgraded.

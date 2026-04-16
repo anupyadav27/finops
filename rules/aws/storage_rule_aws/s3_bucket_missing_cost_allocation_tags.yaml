@@ -1,0 +1,46 @@
+rules:
+  - rule:
+      name: s3-bucket-missing-cost-allocation-tags
+      description: >
+        Detects S3 buckets missing mandatory cost allocation tags. S3 is often one of the
+        top 3 cost drivers in AWS accounts. Without tags, bucket-level costs cannot be
+        attributed to teams, applications, or cost centers, making FinOps showback
+        and chargeback for storage costs impossible.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: cost_visibility
+      source:
+        type: AWS Config / AWS Tag Policies
+        tool: AWS Tag Editor / S3 Storage Lens / AWS Organizations Tag Policies
+        reference: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: Bucket is missing one or more mandatory cost allocation tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Project
+            - DataClassification
+        evaluate:
+          - field: tags
+            op: missing_required_keys
+            param: required_tags
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets missing mandatory cost allocation tags.
+          S3 costs appear as a single line item unless buckets are tagged and tags are
+          activated as cost allocation tags in the Billing console.
+          Recommended actions:
+          (1) Activate tags as cost allocation tags in AWS Billing → Cost Allocation Tags,
+          (2) Tag all existing buckets using AWS Tag Editor or CLI bulk operations,
+          (3) Enforce tagging with AWS Organizations Tag Policies or Service Control Policies,
+          (4) Use S3 Storage Lens to get bucket-level usage reports and correlate with tag compliance,
+          (5) Add a DataClassification tag (public/internal/confidential) for data governance.
+        estimated_savings: Indirect — enables accurate showback/chargeback and cost accountability for S3 spend.

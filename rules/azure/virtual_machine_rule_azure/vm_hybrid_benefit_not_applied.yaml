@@ -1,0 +1,44 @@
+rules:
+  - rule:
+      name: vm-hybrid-benefit-not-applied
+      description: Detects Windows Server or SQL Server Azure VMs that are not leveraging Azure Hybrid Benefit (AHUB). AHUB allows customers with active Software Assurance to use on-premises licenses in Azure at no additional cost.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: rate_optimization
+      source:
+        type: Azure Resource Manager — licenseType property
+        tool: Azure Advisor / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/windows/hybrid-use-benefit-licensing
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: >
+          VM OS is Windows_Server OR imageReference.offer contains SQL AND
+          properties.licenseType is NOT Windows_Server or Windows_Client
+        parameters:
+          eligible_os_types:
+            - Windows_Server
+          eligible_license_type: Windows_Server
+        evaluate:
+          - field: metadata.os_type
+            op: eq
+            value: Windows
+          - field: metadata.hybrid_benefit
+            op: is_false
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Windows Server VMs not using Azure Hybrid Benefit.
+          AHUB removes the Windows Server license cost from the VM bill, providing
+          savings of up to 40% on Windows VMs compared to the default PAYG Windows pricing.
+          For organizations with active Software Assurance, this is a free optimization.
+          Recommended actions:
+          (1) Verify the organization has active Windows Server Software Assurance or
+              active Windows Server subscription licenses,
+          (2) Enable AHUB: set licenseType to Windows_Server via Azure Portal,
+              CLI: az vm update --license-type Windows_Server, or ARM/Bicep template,
+          (3) Use Azure Policy to enforce AHUB on all eligible Windows VMs at scale,
+          (4) Track AHUB coverage in Azure Cost Management to ensure compliance.
+        estimated_savings: Up to 40% on Windows VM compute cost.

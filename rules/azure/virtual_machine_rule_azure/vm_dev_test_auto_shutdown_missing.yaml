@@ -1,0 +1,47 @@
+rules:
+  - rule:
+      name: vm-dev-test-auto-shutdown-missing
+      description: Detects non-production Azure VMs (identified by Environment tag) running 24/7 without an auto-shutdown schedule configured. Non-prod VMs running outside business hours waste significant budget.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — microsoft.devtestlab/schedules resource
+        tool: Azure DevTest Labs / Azure Automation / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/devtest-labs/devtest-lab-auto-shutdown-to-control-costs
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: >
+          VM has Environment tag in non-prod list AND
+          no microsoft.devtestlab/schedules/shutdown-computevm-<vmname> resource exists
+        parameters:
+          non_prod_environment_tags:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+        evaluate:
+          - field: tags
+            op: env_tag_in
+            param: non_prod_environment_tags
+            tag_keys:
+              - Environment
+              - env
+          - field: metadata.auto_shutdown_enabled
+            op: is_false
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag non-production VMs without an auto-shutdown schedule.
+          Dev/test VMs running 24x7 when only needed ~10 hours/day, 5 days/week,
+          waste ~65% of their compute cost.
+          Recommended actions:
+          (1) Enable auto-shutdown in the Azure Portal (VM → Auto-shutdown blade),
+          (2) Use Azure Policy to deploy auto-shutdown schedules for all non-prod VMs at scale,
+          (3) Use Azure DevTest Labs for dev/test environments with built-in cost controls,
+          (4) Set an Azure Budget alert for non-prod resource groups to detect overruns.
+        estimated_savings: Up to 65% of non-production VM compute cost.

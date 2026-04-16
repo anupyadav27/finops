@@ -1,0 +1,39 @@
+rules:
+  - rule:
+      name: vm-deallocated-long-term
+      description: Detects Azure VMs that have been in the deallocated (stopped/deallocated) state for more than 30 days. Deallocated VMs do not incur compute charges but still bill for attached managed disks and public IPs.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Graph + Azure Monitor Activity Log
+        tool: Azure Resource Graph / Azure Policy / Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: powerState is VM deallocated AND last start/stop activity older than threshold
+        parameters:
+          deallocated_days_threshold: 30
+        evaluate:
+          - field: metadata.power_state
+            op: eq
+            value: deallocated
+          - field: metadata.deallocated_days
+            op: gt
+            param: deallocated_days_threshold
+            on_null: pass
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Azure VMs deallocated for more than 30 days.
+          Managed disks (OS and data), reserved Public IPs, and any
+          Elastic IP equivalents continue to incur charges even when the VM is off.
+          Recommended actions:
+          (1) Create a disk snapshot and delete the VM + disks if no longer needed,
+          (2) Tag the VM with a planned restart date if intentionally paused,
+          (3) Use Azure DevTest Labs auto-shutdown policies for non-production VMs,
+          (4) Review with the owning team before deletion to prevent accidental data loss.
+        estimated_savings: Managed disk (~$19.71/month per 128GB P10) + public IP (~$3.65/month).

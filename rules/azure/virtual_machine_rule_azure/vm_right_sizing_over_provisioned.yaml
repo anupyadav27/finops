@@ -1,0 +1,36 @@
+rules:
+  - rule:
+      name: vm-right-sizing-over-provisioned
+      description: Detects Azure VMs recommended for right-sizing by Azure Advisor because they are consistently over-provisioned relative to actual CPU and memory usage.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Advisor Cost Recommendation
+        recommendation_category: Cost
+        impact: High
+        tool: Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/advisor/advisor-cost-recommendations#reduce-costs-by-resizing-or-shutting-down-underutilized-virtual-machine-instances
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: Azure Advisor has an active Cost recommendation to resize the VM to a smaller SKU
+        parameters:
+          min_savings_percent: 10
+          recommendation_impact:
+            - High
+            - Medium
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag VMs with active Azure Advisor right-sizing recommendations.
+          Advisor evaluates 14 days of CPU and memory metrics and recommends
+          a cheaper SKU that meets the workload's actual resource requirements.
+          Recommended actions:
+          (1) Review the specific recommendation in the Azure Advisor Cost tab,
+          (2) Test the resize on a staging/clone VM first,
+          (3) Resize using Azure Portal (VM must be stopped), CLI: az vm resize, or ARM template update,
+          (4) Update any IaC (Terraform/Bicep) to reflect the new VM size to prevent drift.
+        estimated_savings: 20-50% of VM compute cost depending on over-provisioning degree.

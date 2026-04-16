@@ -1,0 +1,49 @@
+rules:
+  - rule:
+      name: ec2-instance-scheduler-missing
+      description: Detects non-production EC2 instances (based on Environment tag) that run 24/7 without an instance scheduling configuration. Non-prod instances running overnight and on weekends waste significant budget.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: Tag-based policy check + AWS Instance Scheduler
+        tool: AWS Instance Scheduler / custom Lambda
+        reference: https://aws.amazon.com/solutions/implementations/instance-scheduler-on-aws/
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: >
+          Instance has Environment tag equal to dev/test/staging/qa AND
+          instance is running outside of business hours OR has no Schedule tag defined
+        parameters:
+          non_prod_environment_tags:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+          schedule_tag_key: Schedule
+        evaluate:
+          - field: tags
+            op: env_tag_in
+            param: non_prod_environment_tags
+            tag_keys:
+              - Environment
+              - env
+          - field: tags
+            op: missing_key
+            param: schedule_tag_key
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag non-production EC2 instances without a defined runtime schedule.
+          Non-prod instances running 24/7 when they are only needed 8-10 hours/day, 5 days/week,
+          waste ~65% of their hourly cost.
+          Recommended actions:
+          (1) Deploy AWS Instance Scheduler and define start/stop schedules,
+          (2) Add a 'Schedule' tag to instances pointing to the relevant schedule,
+          (3) For dev environments, consider using Auto Scaling schedules or spot instances,
+          (4) Target: non-prod running only during business hours (8am-6pm, Mon-Fri).
+        estimated_savings: Up to 65% of non-prod instance compute cost.

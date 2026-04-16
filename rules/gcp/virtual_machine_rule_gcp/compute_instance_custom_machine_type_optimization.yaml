@@ -1,0 +1,35 @@
+rules:
+  - rule:
+      name: compute-instance-custom-machine-type-optimization
+      description: Detects Compute Engine instances using custom machine types where a standard machine type would be more cost-effective. Custom machine types sometimes result in higher costs than equivalent standard types.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: GCP Recommender — Machine Type Recommender
+        tool: GCP Recommender / Cloud Billing Analysis
+        reference: https://cloud.google.com/compute/docs/instances/creating-instance-with-custom-machine-type
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: >
+          Instance uses a custom machine type AND GCP Recommender suggests a standard
+          machine type with equal or lower cost for the same resource allocation
+        parameters:
+          custom_machine_type_pattern: "custom-"
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag instances using custom machine types where a standard type is cheaper.
+          Custom machine types carry a +5% premium per vCPU compared to predefined types
+          for most families. In some cases, a slightly larger standard type costs the same
+          or less than a custom type.
+          Recommended actions:
+          (1) Compare custom type cost vs nearest standard type using the GCP Pricing Calculator,
+          (2) Use GCP Recommender machine type recommendations to identify alternatives,
+          (3) For memory-optimized workloads, evaluate M2 or M3 standard machine types,
+          (4) Prefer extended memory (custom-N-vCPU-MEMGB-ext) only when truly necessary —
+              extended memory adds an additional premium.
+        estimated_savings: 5-15% per instance by switching from custom to standard machine types.

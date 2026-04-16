@@ -1,0 +1,40 @@
+rules:
+  - rule:
+      name: ec2-underutilized-instance
+      description: Detects EC2 instances with consistently low CPU utilization (default threshold 5% average over 14 days). Underutilized instances are the single largest source of EC2 waste.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: CloudWatch Metric + AWS Compute Optimizer
+        metric: CPUUtilization
+        tool: AWS Compute Optimizer / AWS Cost Explorer — Idle Resource Recommendations
+        reference: https://docs.aws.amazon.com/compute-optimizer/latest/ug/view-ec2-recommendations.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Average CPUUtilization < 5% over the last 14 days AND instance state is running
+        parameters:
+          cpu_threshold_percent: 5
+          evaluation_period_days: 14
+          instance_states:
+            - running
+        evaluate:
+          - field: metadata.state
+            op: eq
+            value: running
+          - field: metadata.cpu_utilization
+            op: lt
+            param: cpu_threshold_percent
+            on_null: skip
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag running EC2 instances with average CPU below 5% for 14+ days.
+          These instances are idle or severely underutilized. Recommended actions:
+          (1) Stop and evaluate if the workload can be terminated,
+          (2) Right-size to a smaller instance type,
+          (3) Schedule start/stop for non-production instances using AWS Instance Scheduler.
+        estimated_savings: Up to 100% of instance hourly cost if terminated; 40-60% if right-sized.

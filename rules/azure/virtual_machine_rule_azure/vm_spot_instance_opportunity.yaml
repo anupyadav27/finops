@@ -1,0 +1,40 @@
+rules:
+  - rule:
+      name: vm-spot-instance-opportunity
+      description: Detects non-production or fault-tolerant Azure VMs running on standard PAYG or reserved pricing that could be migrated to Azure Spot VMs for significant cost reduction.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: rate_optimization
+      source:
+        type: Tag-based policy + VM priority property
+        tool: Azure Portal / ARM Template / Terraform
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/spot-vms
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: >
+          VM Environment tag is dev/test/sandbox/batch AND
+          properties.priority is NOT Spot
+        parameters:
+          eligible_environment_tags:
+            - dev
+            - test
+            - sandbox
+            - batch
+            - ci
+            - qa
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag dev/test/batch VMs not using Azure Spot pricing.
+          Azure Spot VMs use spare Azure capacity and offer up to 90% discount over PAYG.
+          Spot VMs can be evicted with 30-second notice when Azure needs the capacity back.
+          Recommended actions:
+          (1) Evaluate workload tolerance for interruption (CI/CD jobs, batch processing,
+              dev environments, and stateless APIs are ideal candidates),
+          (2) Configure Spot VMs with an eviction policy of Deallocate (not Delete) to preserve disks,
+          (3) Implement retry/resume logic in workloads to handle eviction gracefully,
+          (4) Use Azure VMSS with Spot priority for scalable batch or dev fleets.
+        estimated_savings: Up to 90% compared to PAYG for eligible workloads.

@@ -1,0 +1,42 @@
+rules:
+  - rule:
+      name: compute-instance-underutilized
+      description: Detects GCP Compute Engine instances with consistently low CPU utilization (default threshold 5% average over 14 days). Idle or underutilized instances are the primary source of compute waste in GCP.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Cloud Monitoring Metric + GCP Recommender
+        metric: compute.googleapis.com/instance/cpu/utilization
+        tool: GCP Recommender (VM machine type recommender) / Cloud Monitoring
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/instance-usage
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: Average CPU utilization < 5% over last 14 days AND status is RUNNING
+        parameters:
+          cpu_threshold_percent: 5
+          evaluation_period_days: 14
+          instance_status:
+            - RUNNING
+        evaluate:
+          - field: metadata.status
+            op: eq
+            value: RUNNING
+          - field: metadata.cpu_utilization
+            op: lt
+            param: cpu_threshold_percent
+            on_null: skip
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag running Compute Engine instances with average CPU below 5% for 14+ days.
+          GCP Recommender's idle VM recommender automatically identifies these instances.
+          Recommended actions:
+          (1) Review GCP Recommender in the console (Navigation → Recommender → All Recommendations),
+          (2) Stop and delete the instance if the workload is no longer active,
+          (3) Right-size to a smaller machine type using gcloud compute instances set-machine-type,
+          (4) For dev/test, use scheduled start/stop via Cloud Scheduler + Cloud Functions.
+        estimated_savings: Up to 100% of instance cost if deleted; 40-60% if right-sized.

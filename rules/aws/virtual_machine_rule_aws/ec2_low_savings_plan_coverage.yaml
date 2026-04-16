@@ -1,0 +1,35 @@
+rules:
+  - rule:
+      name: ec2-low-savings-plan-coverage
+      description: Detects when EC2 or Compute Savings Plan coverage for the account falls below the target threshold (default 80%). Low coverage means excess on-demand spend that could be committed at a discount.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer Savings Plans Coverage Report
+        tool: AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/savingsplans/latest/userguide/ce-sp-coverage.html
+      condition:
+        resource_type: account_or_ou
+        check: Savings Plans coverage percentage < target threshold over trailing 30 days
+        parameters:
+          coverage_threshold_percent: 80
+          evaluation_period_days: 30
+          savings_plan_types:
+            - ComputeSavingsPlans
+            - EC2InstanceSavingsPlans
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag accounts where Savings Plan coverage falls below 80%.
+          On-demand pricing is the most expensive compute pricing model.
+          Savings Plans provide up to 66% discount over on-demand for a 1 or 3 year commitment.
+          Recommended actions:
+          (1) Use AWS Cost Explorer Savings Plans recommendations to calculate optimal commitment,
+          (2) Prefer Compute Savings Plans over EC2 Instance Savings Plans for flexibility
+              across instance families, sizes, and regions,
+          (3) Purchase Savings Plans in monthly intervals to manage commitment risk.
+        estimated_savings: Up to 66% vs on-demand for committed baseline workloads.

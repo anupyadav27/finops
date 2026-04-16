@@ -1,0 +1,50 @@
+rules:
+  - rule:
+      name: vm-previous-generation-size
+      description: Detects Azure VMs using previous-generation VM series (Basic A-series, Standard A-series, D v1, DS v1, Dv2, DSv2, etc.) that offer inferior price-performance compared to current-generation equivalents.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Resource Manager — VM size property
+        tool: Azure Advisor / Azure Migrate
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/vm-naming-conventions
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: VM size (hardwareProfile.vmSize) belongs to a previous-generation series
+        parameters:
+          previous_generation_series:
+            - Basic_A
+            - Standard_A
+            - Standard_D_v1
+            - Standard_DS_v1
+            - Standard_D_v2
+            - Standard_DS_v2
+            - Standard_G
+            - Standard_GS
+            - Standard_H
+            - Standard_NC_v1
+            - Standard_NV_v1
+        evaluate:
+          - field: metadata.vm_size
+            op: endswith_any
+            values:
+              - _v1
+              - _v2
+            on_null: skip
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag VMs using previous-generation sizes that are now obsolete.
+          Current-generation equivalents (Dv5, Dsv5, Ev5, Esv5, Fsv2, Lsv3) offer
+          better CPU performance, memory bandwidth, and networking at the same or
+          lower price.
+          Recommended actions:
+          (1) Use Azure Migrate to assess compatibility and map to current-gen sizes,
+          (2) For general purpose workloads: migrate from Dv2 → Dv5 or Dsv5,
+          (3) For memory-optimized: migrate from Gv1 → Ev5 or Esv5,
+          (4) Schedule migration during the next maintenance window with a VM resize.
+        estimated_savings: 10-30% cost reduction per VM after migration.

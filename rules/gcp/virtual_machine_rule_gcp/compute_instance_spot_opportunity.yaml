@@ -1,0 +1,45 @@
+rules:
+  - rule:
+      name: compute-instance-spot-opportunity
+      description: Detects non-production or fault-tolerant Compute Engine instances running on on-demand pricing that could use Spot VMs (formerly Preemptible VMs) for major cost savings.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: rate_optimization
+      source:
+        type: Label-based policy + scheduling attribute check
+        tool: GCP Console / Terraform / gcloud CLI
+        reference: https://cloud.google.com/compute/docs/instances/spot
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: >
+          Instance has environment label in non-prod list AND
+          scheduling.provisioningModel is NOT SPOT
+        parameters:
+          non_prod_environment_labels:
+            - dev
+            - test
+            - sandbox
+            - batch
+            - ci
+            - qa
+        evaluate:
+          - field: metadata.preemptible
+            op: is_false
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag dev/test/batch instances not using GCP Spot VMs.
+          GCP Spot VMs use spare Compute capacity at up to 91% discount vs on-demand.
+          Spot VMs can be preempted with a 30-second shutdown notice.
+          Recommended actions:
+          (1) Evaluate workload tolerance for interruption (CI/CD pipelines, batch jobs,
+              dev environments, stateless microservices are ideal),
+          (2) Create Spot VMs: gcloud compute instances create INSTANCE_NAME
+              --provisioning-model=SPOT --instance-termination-action=STOP,
+          (3) Implement graceful shutdown scripts to handle preemption,
+          (4) Use Managed Instance Groups (MIGs) with auto-healing and spot fallback
+              to on-demand when spot capacity is unavailable.
+        estimated_savings: Up to 91% compared to on-demand for eligible workloads.

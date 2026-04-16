@@ -1,0 +1,308 @@
+{
+  "meta": {
+    "fetched_at": "2026-04-15T10:00:00+00:00",
+    "total_assets": 12,
+    "by_resource_type": {
+      "ec2.instance": 4,
+      "ec2.volume": 2,
+      "ec2.elastic-ip": 2,
+      "s3.bucket": 4
+    }
+  },
+  "assets": [
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "ec2.instance",
+      "resource_id": "i-0abc1111111111111",
+      "resource_uid": "arn:aws:ec2:us-east-1:588989875114:instance/i-0abc1111111111111",
+      "name": "prod-api-server",
+      "tags": {
+        "Environment": "production",
+        "Team": "platform",
+        "CostCenter": "eng-001",
+        "Owner": "platform-team",
+        "Project": "api"
+      },
+      "metadata": {
+        "instance_type": "c5.xlarge",
+        "state": "running",
+        "cpu_utilization": 68.4,
+        "launch_time": "2026-01-10T00:00:00Z",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "image_id": "ami-0abcdef1234567890",
+        "vpc_id": "vpc-0aabb1122ccdd3344",
+        "subnet_id": "subnet-0aabb1122ccdd3344",
+        "private_ip": "10.0.1.50",
+        "public_ip": null,
+        "monitoring_state": "enabled",
+        "stopped_days": null
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "ec2.instance",
+      "resource_id": "i-0bbb2222222222222",
+      "resource_uid": "arn:aws:ec2:us-east-1:588989875114:instance/i-0bbb2222222222222",
+      "name": "dev-worker-idle",
+      "tags": {
+        "Environment": "dev"
+      },
+      "metadata": {
+        "instance_type": "m4.xlarge",
+        "state": "running",
+        "cpu_utilization": 2.1,
+        "launch_time": "2025-11-01T00:00:00Z",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "image_id": "ami-0abcdef1234567890",
+        "vpc_id": "vpc-0aabb1122ccdd3344",
+        "subnet_id": "subnet-0aabb1122ccdd3344",
+        "private_ip": "10.0.2.30",
+        "public_ip": null,
+        "monitoring_state": "disabled",
+        "stopped_days": null
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "ec2.instance",
+      "resource_id": "i-0ccc3333333333333",
+      "resource_uid": "arn:aws:ec2:us-east-1:588989875114:instance/i-0ccc3333333333333",
+      "name": "qa-bastion",
+      "tags": {
+        "Environment": "qa",
+        "Owner": "qa-team"
+      },
+      "metadata": {
+        "instance_type": "t2.micro",
+        "state": "stopped",
+        "cpu_utilization": null,
+        "launch_time": "2025-08-15T00:00:00Z",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "image_id": "ami-0abcdef1234567890",
+        "vpc_id": "vpc-0aabb1122ccdd3344",
+        "subnet_id": "subnet-0aabb1122ccdd3344",
+        "private_ip": "10.0.3.10",
+        "public_ip": null,
+        "monitoring_state": "disabled",
+        "stopped_days": 62
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-west-2",
+      "resource_type": "ec2.instance",
+      "resource_id": "i-0ddd4444444444444",
+      "resource_uid": "arn:aws:ec2:us-west-2:588989875114:instance/i-0ddd4444444444444",
+      "name": "batch-processor",
+      "tags": {
+        "Environment": "production",
+        "CostCenter": "data-001",
+        "Owner": "data-team",
+        "Team": "data",
+        "Project": "etl"
+      },
+      "metadata": {
+        "instance_type": "r4.2xlarge",
+        "state": "running",
+        "cpu_utilization": 51.7,
+        "launch_time": "2026-02-01T00:00:00Z",
+        "platform": "linux",
+        "architecture": "x86_64",
+        "image_id": "ami-0abcdef1234567890",
+        "vpc_id": "vpc-0ccdd1122eeff5566",
+        "subnet_id": "subnet-0ccdd1122eeff5566",
+        "private_ip": "10.1.0.100",
+        "public_ip": null,
+        "monitoring_state": "enabled",
+        "stopped_days": null
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "ec2.volume",
+      "resource_id": "vol-0eee5555555555555",
+      "resource_uid": "arn:aws:ec2:us-east-1:588989875114:volume/vol-0eee5555555555555",
+      "name": "orphaned-gp2-vol",
+      "tags": {},
+      "metadata": {
+        "size_gb": 200,
+        "volume_type": "gp2",
+        "state": "available",
+        "attached": false,
+        "iops": 600,
+        "encrypted": true,
+        "availability_zone": "us-east-1a",
+        "create_time": "2025-09-01T00:00:00Z",
+        "attached_to": null
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "ec2.volume",
+      "resource_id": "vol-0fff6666666666666",
+      "resource_uid": "arn:aws:ec2:us-east-1:588989875114:volume/vol-0fff6666666666666",
+      "name": "prod-data-vol",
+      "tags": {
+        "Environment": "production"
+      },
+      "metadata": {
+        "size_gb": 500,
+        "volume_type": "gp3",
+        "state": "in-use",
+        "attached": true,
+        "iops": 3000,
+        "encrypted": true,
+        "availability_zone": "us-east-1b",
+        "create_time": "2026-01-15T00:00:00Z",
+        "attached_to": "i-0abc1111111111111"
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "ec2.elastic-ip",
+      "resource_id": "eipalloc-0aaa111122223333",
+      "resource_uid": "arn:aws:ec2:us-east-1:588989875114:elastic-ip/eipalloc-0aaa111122223333",
+      "name": "52.10.20.30",
+      "tags": {},
+      "metadata": {
+        "public_ip": "52.10.20.30",
+        "associated": false,
+        "association_id": null,
+        "instance_id": null,
+        "domain": "vpc"
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "ec2.elastic-ip",
+      "resource_id": "eipalloc-0bbb444455556666",
+      "resource_uid": "arn:aws:ec2:us-east-1:588989875114:elastic-ip/eipalloc-0bbb444455556666",
+      "name": "54.20.30.40",
+      "tags": {"Environment": "production"},
+      "metadata": {
+        "public_ip": "54.20.30.40",
+        "associated": true,
+        "association_id": "eipassoc-0abc123456789def0",
+        "instance_id": "i-0abc1111111111111",
+        "domain": "vpc"
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "s3.bucket",
+      "resource_id": "prod-app-logs-2024",
+      "resource_uid": "arn:aws:s3:::prod-app-logs-2024",
+      "name": "prod-app-logs-2024",
+      "tags": {},
+      "metadata": {
+        "lifecycle_policy": false,
+        "versioning": "Disabled",
+        "intelligent_tiering_enabled": false,
+        "creation_date": "2024-01-05T00:00:00Z",
+        "size_gb": 15200,
+        "last_accessed_days": 120,
+        "storage_class": "STANDARD"
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "s3.bucket",
+      "resource_id": "prod-backups-bucket",
+      "resource_uid": "arn:aws:s3:::prod-backups-bucket",
+      "name": "prod-backups-bucket",
+      "tags": {
+        "CostCenter": "ops-001",
+        "Owner": "ops-team",
+        "Environment": "production",
+        "Team": "ops",
+        "Project": "backups"
+      },
+      "metadata": {
+        "lifecycle_policy": true,
+        "versioning": "Enabled",
+        "intelligent_tiering_enabled": false,
+        "creation_date": "2023-06-01T00:00:00Z",
+        "size_gb": 9800,
+        "last_accessed_days": 3,
+        "storage_class": "STANDARD"
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "eu-west-1",
+      "resource_type": "s3.bucket",
+      "resource_id": "dev-test-scratch-bucket",
+      "resource_uid": "arn:aws:s3:::dev-test-scratch-bucket",
+      "name": "dev-test-scratch-bucket",
+      "tags": {
+        "Environment": "dev"
+      },
+      "metadata": {
+        "lifecycle_policy": false,
+        "versioning": "Enabled",
+        "intelligent_tiering_enabled": false,
+        "creation_date": "2025-03-10T00:00:00Z",
+        "size_gb": 45,
+        "last_accessed_days": 10,
+        "storage_class": "STANDARD"
+      }
+    },
+    {
+      "schema_version": "cspm_asset.v1",
+      "provider": "aws",
+      "account_id": "588989875114",
+      "region": "us-east-1",
+      "resource_type": "s3.bucket",
+      "resource_id": "ml-training-datasets",
+      "resource_uid": "arn:aws:s3:::ml-training-datasets",
+      "name": "ml-training-datasets",
+      "tags": {
+        "CostCenter": "ml-001",
+        "Environment": "production"
+      },
+      "metadata": {
+        "lifecycle_policy": false,
+        "versioning": "Suspended",
+        "intelligent_tiering_enabled": true,
+        "creation_date": "2025-07-20T00:00:00Z",
+        "size_gb": 3500,
+        "last_accessed_days": 5,
+        "storage_class": "INTELLIGENT_TIERING"
+      }
+    }
+  ]
+}

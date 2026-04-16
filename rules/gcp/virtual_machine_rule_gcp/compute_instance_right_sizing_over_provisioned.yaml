@@ -1,0 +1,35 @@
+rules:
+  - rule:
+      name: compute-instance-right-sizing-over-provisioned
+      description: Detects GCP Compute Engine instances flagged by GCP Recommender as over-provisioned — instances where a smaller machine type would fully satisfy the workload's resource requirements.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: GCP Recommender — Machine Type Recommender
+        recommender_id: google.compute.instance.MachineTypeRecommender
+        tool: GCP Recommender
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/instance-machine-type
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: GCP Recommender has an active CHANGE_MACHINE_TYPE recommendation with cost reduction
+        parameters:
+          min_savings_percent: 10
+          recommendation_state: ACTIVE
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag instances with active GCP Recommender machine type recommendations.
+          The recommender analyzes 8 weeks of CPU, memory, GPU, and network metrics
+          to suggest the optimal machine type.
+          Recommended actions:
+          (1) View recommendations: gcloud recommender recommendations list
+              --recommender=google.compute.instance.MachineTypeRecommender,
+          (2) Stop the instance and change machine type:
+              gcloud compute instances set-machine-type INSTANCE_NAME --machine-type NEW_TYPE,
+          (3) Update Terraform/Deployment Manager IaC to use the new machine type,
+          (4) Apply recommendations programmatically via Recommender API for at-scale automation.
+        estimated_savings: 20-50% of instance cost depending on degree of over-provisioning.

@@ -1,0 +1,35 @@
+rules:
+  - rule:
+      name: ec2-unattached-ebs-volume
+      description: Detects EBS volumes in an available (unattached) state. Unattached volumes continue to be billed at the full storage rate with no workload benefit.
+      cloud: aws
+      provider: aws
+      resource: disk
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS Config Managed Rule
+        identifier: EC2_VOLUME_INUSE_CHECK
+        tool: AWS Config / AWS Trusted Advisor
+        reference: https://docs.aws.amazon.com/config/latest/developerguide/ec2-volume-inuse-check.html
+      condition:
+        resource_type: AWS::EC2::Volume
+        check: Volume state is available (not in-use)
+        parameters:
+          min_age_days: 7
+        evaluate:
+          - field: metadata.attached
+            op: is_false
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag EBS volumes in available state for more than 7 days.
+          Unattached volumes incur storage charges with zero compute benefit and
+          may contain sensitive residual data.
+          Recommended actions:
+          (1) Verify the volume is no longer needed by checking tags and the instance it was last attached to,
+          (2) Create a final snapshot before deletion for data recovery,
+          (3) Delete the volume if confirmed unused,
+          (4) Automate detection using AWS Trusted Advisor or a Lambda function triggered by CloudWatch Events.
+        estimated_savings: gp3 ~$0.08/GB/month, io1/io2 up to $0.125/GB/month.

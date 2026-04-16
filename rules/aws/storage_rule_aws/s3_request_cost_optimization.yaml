@@ -1,0 +1,41 @@
+rules:
+  - rule:
+      name: s3-request-cost-optimization
+      description: >
+        Detects S3 usage patterns with high PUT/COPY/POST/LIST request volumes that
+        significantly contribute to the monthly S3 bill beyond storage costs. High request
+        rates often indicate application-level inefficiencies, missing caching layers
+        (CloudFront), or inefficient access patterns.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer — S3 Request Cost Analysis
+        tool: AWS Cost Explorer / S3 Storage Lens / CloudWatch S3 Metrics
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/metrics-dimensions.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 request costs account for > 20% of total S3 bill for the bucket OR
+          monthly GET/HEAD request count exceeds threshold for static content buckets
+        parameters:
+          request_cost_percentage_threshold: 20
+          monthly_get_request_threshold: 1000000
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag S3 buckets where request costs are disproportionately high.
+          S3 request pricing:
+            - PUT, COPY, POST, LIST: $0.005 per 1,000 requests
+            - GET, SELECT, and others: $0.0004 per 1,000 requests
+          Common optimization strategies:
+          (1) Front S3 with Amazon CloudFront to cache GET requests and reduce origin requests
+              (CloudFront costs are typically 50-80% lower than equivalent S3 request costs),
+          (2) Use S3 Transfer Acceleration only when justified by measured latency improvement,
+          (3) Consolidate small object writes into larger batches to reduce PUT count,
+          (4) Replace frequent LIST operations with cached metadata (DynamoDB or ElastiCache),
+          (5) Enable S3 Storage Lens for per-bucket request cost breakdown and trend analysis.
+        estimated_savings: 50-80% reduction in S3 request costs with CloudFront caching.

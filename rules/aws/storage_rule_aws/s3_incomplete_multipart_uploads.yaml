@@ -1,0 +1,45 @@
+rules:
+  - rule:
+      name: s3-incomplete-multipart-uploads
+      description: >
+        Detects S3 buckets that have accumulated incomplete multipart uploads. Incomplete
+        multipart uploads consume storage and incur charges just like completed objects,
+        but the data is inaccessible and serves no purpose. AWS Trusted Advisor explicitly
+        checks for this condition.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: waste_elimination
+      source:
+        type: AWS Trusted Advisor
+        check: Amazon S3 Incomplete Multipart Upload Abort Configuration
+        tool: AWS Trusted Advisor / S3 ListMultipartUploads API / S3 Storage Lens
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpu-abort-incomplete-mpu-lifecycle-config
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          Bucket has incomplete multipart uploads older than threshold AND
+          no lifecycle rule to abort incomplete multipart uploads is configured
+        parameters:
+          min_upload_age_days: 7
+        evaluate:
+          - field: metadata.lifecycle_policy
+            op: is_false
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag S3 buckets with incomplete multipart uploads older than 7 days
+          and no AbortIncompleteMultipartUpload lifecycle rule.
+          Incomplete parts are charged at the standard S3 storage rate ($0.023/GB/month)
+          despite being inaccessible.
+          Recommended actions:
+          (1) Add a lifecycle rule to abort incomplete multipart uploads after 7 days:
+              Action: AbortIncompleteMultipartUpload — DaysAfterInitiation: 7,
+          (2) Manually abort existing incomplete uploads using:
+              aws s3api list-multipart-uploads --bucket BUCKET_NAME
+              aws s3api abort-multipart-upload --bucket BUCKET_NAME --key KEY --upload-id ID,
+          (3) Enable S3 Storage Lens to monitor incomplete upload accumulation across all buckets,
+          (4) Use S3 Batch Operations to clean up existing incomplete uploads at scale.
+        estimated_savings: Full storage cost of all incomplete multipart upload parts ($0.023/GB/month).

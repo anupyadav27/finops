@@ -1,0 +1,42 @@
+rules:
+  - rule:
+      name: disk-zonal-vs-regional-review
+      description: >
+        Detects Compute Engine regional persistent disks (replicated across two zones) used
+        for workloads that do not require cross-zone data replication. Regional PD costs
+        approximately 2x the equivalent zonal PD. Workloads where application-level
+        replication already exists (e.g., databases with replication, GKE with node redundancy)
+        may not need regional PD redundancy.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: Compute Engine API — disk replicaZones field
+        tool: Cloud Asset Inventory / Cloud Billing Analysis
+        reference: https://cloud.google.com/compute/docs/disks/regional-persistent-disk
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.replicaZones is not empty (regional PD) AND attached workload has application-level replication
+        parameters:
+          flag_regional_disks: true
+          min_disk_size_gb: 64
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag regional persistent disks where workload-level redundancy may already exist.
+          Regional PD vs Zonal PD cost comparison (PD-SSD, 500 GB):
+            - Zonal PD-SSD:   ~$85.00/month (~$0.170/GB/month)
+            - Regional PD-SSD: ~$170.00/month (~$0.340/GB/month) — 2x cost for cross-zone replication
+          Workloads where regional PD may be unnecessary:
+            - Databases with built-in replication (Cloud SQL, Spanner, MySQL with replication),
+            - GKE StatefulSets where pod anti-affinity + app replication provides redundancy,
+            - Dev/test workloads with no HA requirements.
+          Recommended actions:
+          (1) Confirm whether the attached workload has its own data redundancy mechanism,
+          (2) If redundancy is application-managed, migrate to zonal PD to halve disk cost,
+          (3) Take a snapshot, create a zonal disk from it, and update the VM attachment,
+          (4) For stateful GKE workloads, review StorageClass definitions for regional PD usage.
+        estimated_savings: ~50% on disk cost per disk migrated from regional to zonal PD.

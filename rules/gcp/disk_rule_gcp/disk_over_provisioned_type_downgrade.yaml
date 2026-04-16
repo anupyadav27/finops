@@ -1,0 +1,56 @@
+rules:
+  - rule:
+      name: disk-over-provisioned-type-downgrade
+      description: >
+        Detects GCP persistent disks using SSD-class types (PD-SSD, PD-Extreme, Hyperdisk)
+        where sustained IOPS and throughput utilization is consistently below what a cheaper
+        disk type (PD-Balanced or PD-Standard) could provide. GCP Recommender surfaces disk
+        type change recommendations for over-provisioned disks.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: GCP Recommender + Cloud Monitoring Metrics
+        metrics:
+          - compute.googleapis.com/instance/disk/read_ops_count
+          - compute.googleapis.com/instance/disk/write_ops_count
+          - compute.googleapis.com/instance/disk/read_bytes_count
+          - compute.googleapis.com/instance/disk/write_bytes_count
+        tool: GCP Recommender / Cloud Monitoring / Cloud Billing
+        reference: https://cloud.google.com/compute/docs/disks/performance
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: >
+          Disk type is pd-ssd, pd-extreme, or hyperdisk-balanced AND average IOPS utilization
+          < 20% of provisioned IOPS AND average throughput < 20% of provisioned throughput
+          over 14-day evaluation period
+        parameters:
+          iops_utilization_threshold_percent: 20
+          throughput_utilization_threshold_percent: 20
+          evaluation_period_days: 14
+          flagged_disk_types:
+            - pd-ssd
+            - pd-extreme
+            - hyperdisk-balanced
+            - hyperdisk-extreme
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag SSD-class disks with consistently low IOPS and throughput utilization.
+          GCP disk type cost comparison (per GB/month):
+            - PD Extreme:        ~$0.125/GB + $0.000125/provisioned IOPS
+            - PD SSD:            ~$0.170/GB   (most expensive balanced type)
+            - PD Balanced:       ~$0.100/GB   (41% cheaper than PD SSD)
+            - PD Standard (HDD): ~$0.040/GB   (76% cheaper than PD SSD)
+          Recommended actions:
+          (1) Review Cloud Monitoring disk I/O metrics for 30 days to confirm low usage,
+          (2) Snapshot the disk before changing type for safe rollback,
+          (3) Create a new disk of the cheaper type from the snapshot:
+              gcloud compute disks create NEW_DISK --source-snapshot=SNAPSHOT
+              --type=pd-balanced --zone=ZONE,
+          (4) Detach the old disk, attach new disk, test application, then delete old disk,
+          (5) Update Terraform/Deployment Manager IaC to use pd-balanced as default.
+        estimated_savings: 41-76% per disk — ~$7/month per 100 GB switching from PD-SSD to PD-Balanced.

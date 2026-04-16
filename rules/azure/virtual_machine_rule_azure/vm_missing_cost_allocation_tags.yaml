@@ -1,0 +1,41 @@
+rules:
+  - rule:
+      name: vm-missing-cost-allocation-tags
+      description: Detects Azure VMs missing mandatory cost allocation tags. Without tags, cost reports cannot be broken down by team, product, environment, or cost center, blocking showback and chargeback processes.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: cost_visibility
+      source:
+        type: Azure Policy Built-in / Azure Resource Graph
+        tool: Azure Policy / Azure Cost Management
+        reference: https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/cost-mgt-best-practices#tag-resources-for-better-cost-management
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: VM resource is missing one or more required tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Project
+            - Application
+        evaluate:
+          - field: tags
+            op: missing_required_keys
+            param: required_tags
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Azure VMs missing mandatory cost allocation tags.
+          Azure Cost Management + Billing uses tags to group and allocate spend.
+          Without tagging, costs appear as unallocated in reports and dashboards.
+          Recommended actions:
+          (1) Assign built-in Azure Policy (Require a tag on resources) for mandatory tags,
+          (2) Use Azure Policy with Deny effect to prevent deployment of untagged VMs,
+          (3) Use Azure Tag inheritance to propagate tags from subscriptions and resource groups,
+          (4) Use Azure Automation or Tag Editor for bulk retroactive tagging.
+        estimated_savings: Indirect — enables accountability, showback, and chargeback.

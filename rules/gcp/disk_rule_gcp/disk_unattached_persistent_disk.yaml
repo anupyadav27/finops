@@ -1,0 +1,46 @@
+rules:
+  - rule:
+      name: disk-unattached-persistent-disk
+      description: >
+        Detects GCP Compute Engine persistent disks in an unattached state — disk.users is
+        empty, meaning no Compute Engine instance references the disk. Unattached disks
+        continue to bill at the full disk storage rate with no compute benefit. GCP Recommender
+        (Idle Resource Recommender) automatically flags these disks.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: GCP Recommender — Idle Disk Recommender
+        recommender_id: google.compute.disk.IdleResourceRecommender
+        tool: GCP Recommender / Cloud Asset Inventory
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/idle-disk
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.users is empty AND disk.lastAttachTimestamp older than threshold
+        parameters:
+          min_unattached_days: 7
+        evaluate:
+          - field: metadata.attached
+            op: is_false
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Compute Engine persistent disks unattached for more than 7 days.
+          GCP persistent disk monthly pricing:
+            - PD Standard (HDD):    ~$0.040/GB/month
+            - PD Balanced (SSD):    ~$0.100/GB/month
+            - PD SSD:               ~$0.170/GB/month
+            - PD Extreme (SSD):     ~$0.125/GB/month + IOPS provisioning
+            - Hyperdisk Balanced:   ~$0.100/GB/month + IOPS provisioning
+          Recommended actions:
+          (1) Review GCP Recommender Idle Resources for disk deletion recommendations:
+              gcloud recommender recommendations list
+              --recommender=google.compute.disk.IdleResourceRecommender,
+          (2) Identify the previous owner via disk.lastAttachTimestamp and disk labels,
+          (3) Create a snapshot as backup: gcloud compute disks snapshot DISK_NAME,
+          (4) Delete the disk: gcloud compute disks delete DISK_NAME --zone=ZONE,
+          (5) Automate cleanup using Cloud Functions triggered by Cloud Scheduler.
+        estimated_savings: Full disk monthly cost per deleted disk (e.g., ~$17/month per 100 GB PD-SSD).

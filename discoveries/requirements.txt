@@ -1,0 +1,47 @@
+fastapi>=0.104.0
+uvicorn[standard]>=0.24.0
+pydantic>=2.5.0
+pydantic-settings>=2.0.0
+boto3>=1.34.0
+botocore>=1.34.0
+aioboto3>=12.0.0
+psycopg2-binary>=2.9.9
+asyncpg>=0.29.0
+pyyaml>=6.0
+python-dotenv>=0.21.0
+httpx>=0.25.2
+requests>=2.31.0
+cryptography>=41.0.0
+# Azure SDK packages (multi-cloud support)
+azure-identity>=1.15.0
+azure-mgmt-resource>=23.0.0
+azure-mgmt-compute>=30.0.0
+azure-mgmt-sql>=3.0.0
+azure-mgmt-storage>=21.0.0
+azure-mgmt-subscription>=3.0.0
+# GCP SDK packages (multi-cloud support)
+google-auth>=2.25.0
+google-cloud-iam>=2.14.0
+google-cloud-compute>=1.15.0
+google-cloud-bigquery>=3.14.0
+google-cloud-storage>=2.14.0
+google-cloud-resource-manager>=1.12.0
+# OCI SDK packages (multi-cloud support)
+oci>=2.112.0
+# IBM Cloud SDK packages (multi-cloud support)
+ibm-cloud-sdk-core>=3.18.0
+ibm-platform-services>=0.55.0
+ibm-vpc>=0.21.0
+ibm-code-engine-sdk>=4.1.0
+ibm-cos-sdk>=2.13.0
+# Kubernetes SDK packages (multi-cloud support)
+kubernetes>=28.1.0
+
+# ── OpenTelemetry instrumentation ────────────────────────────────────────────
+opentelemetry-api>=1.25.0
+opentelemetry-sdk>=1.25.0
+opentelemetry-exporter-otlp-proto-grpc>=1.25.0
+opentelemetry-instrumentation-fastapi>=0.46b0
+opentelemetry-instrumentation-httpx>=0.46b0
+opentelemetry-instrumentation-psycopg2>=0.46b0
+opentelemetry-instrumentation-logging>=0.46b0

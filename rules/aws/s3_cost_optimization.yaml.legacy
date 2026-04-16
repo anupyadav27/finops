@@ -1,0 +1,430 @@
+# AWS S3 FinOps Cost Optimization Rules
+# Domain: FinOps — Cloud Cost Optimization
+# Scope: AWS Simple Storage Service (S3) — Buckets, Objects, Lifecycle, Replication
+# Category Coverage:
+#   - Waste Elimination        (incomplete multipart uploads, old versions, expired objects)
+#   - Right-Sizing             (storage class tiering based on access patterns)
+#   - Rate Optimization        (Intelligent-Tiering, lifecycle policies, S3 on Outposts)
+#   - Cost Visibility          (tagging, S3 Storage Lens, bucket-level cost attribution)
+#   - Request & Transfer Costs (reducing GET/PUT costs, same-region transfer patterns)
+# Source: AWS Trusted Advisor, S3 Storage Lens, AWS Cost Explorer, S3 Intelligent-Tiering analysis
+# Action: All rules use type: notify (report + alert). Remediation is manual or automated via S3 Lifecycle.
+
+rules:
+
+  - rule:
+      name: s3-bucket-no-lifecycle-policy
+      description: >
+        Detects S3 buckets with no Lifecycle configuration. Without lifecycle rules, objects
+        accumulate indefinitely in S3 Standard storage at full price regardless of how
+        infrequently they are accessed. AWS Trusted Advisor flags buckets with no lifecycle
+        policies as a cost optimization opportunity.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: AWS Trusted Advisor + S3 API
+        check: S3 Bucket Lifecycle Optimization
+        tool: AWS Trusted Advisor / S3 Storage Lens / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: Bucket has no lifecycle configuration AND bucket age > threshold AND bucket size > threshold
+        parameters:
+          min_bucket_age_days: 30
+          min_bucket_size_gb: 1
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets with no lifecycle policies that are at least 30 days old.
+          Without lifecycle rules, data sits in S3 Standard ($0.023/GB/month) indefinitely.
+          Recommended lifecycle transitions:
+          (1) Move to S3 Standard-IA after 30 days ($0.0125/GB/month, 46% cheaper),
+          (2) Move to S3 Glacier Instant Retrieval after 90 days ($0.004/GB/month, 83% cheaper),
+          (3) Move to S3 Glacier Deep Archive after 180 days ($0.00099/GB/month, 96% cheaper),
+          (4) Add expiration rules for temporary or log objects (e.g., expire after 365 days).
+          Implement via S3 Console (Management → Lifecycle rules) or IaC (Terraform aws_s3_bucket_lifecycle_configuration).
+        estimated_savings: 46-96% of S3 storage cost depending on access frequency and tiering strategy.
+
+  - rule:
+      name: s3-intelligent-tiering-not-enabled
+      description: >
+        Detects S3 buckets with variable or unpredictable access patterns that do not use
+        S3 Intelligent-Tiering. Intelligent-Tiering automatically moves objects between
+        access tiers based on observed access frequency, eliminating the need for manual
+        lifecycle rule tuning and achieving optimal cost without retrieval cost risk.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: S3 Storage Lens — Storage Class Analysis
+        tool: S3 Storage Lens / S3 Storage Class Analysis / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/intelligent-tiering.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          Bucket has majority of objects in S3 Standard AND access patterns are infrequent
+          or irregular (S3 Storage Class Analysis shows infrequent access) AND
+          Intelligent-Tiering is not configured
+        parameters:
+          infrequent_access_threshold_days: 30
+          min_bucket_size_gb: 5
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag buckets where S3 Storage Class Analysis indicates mixed or infrequent access
+          patterns but Intelligent-Tiering has not been enabled.
+          S3 Intelligent-Tiering tiers and pricing:
+            - Frequent Access tier:         $0.023/GB/month (same as Standard)
+            - Infrequent Access tier:       $0.0125/GB/month (after 30 days no access)
+            - Archive Instant Access tier:  $0.004/GB/month (after 90 days no access)
+            - Archive Access tier:          $0.0036/GB/month (after 90-270 days, optional)
+            - Deep Archive Access tier:     $0.00099/GB/month (after 180-730 days, optional)
+          Monitoring fee: $0.0025 per 1,000 objects (charged if < 128 KB objects).
+          Recommended actions:
+          (1) Enable S3 Storage Class Analysis first to identify access patterns (takes 30 days),
+          (2) Enable Intelligent-Tiering on the bucket or at the object level via PutObject StorageClass,
+          (3) For new buckets with unknown access patterns, default to Intelligent-Tiering immediately,
+          (4) Use S3 Batch Operations to transition existing objects to Intelligent-Tiering at scale.
+        estimated_savings: 40-90% reduction in S3 storage costs for infrequently accessed data.
+
+  - rule:
+      name: s3-incomplete-multipart-uploads
+      description: >
+        Detects S3 buckets that have accumulated incomplete multipart uploads. Incomplete
+        multipart uploads consume storage and incur charges just like completed objects,
+        but the data is inaccessible and serves no purpose. AWS Trusted Advisor explicitly
+        checks for this condition.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: waste_elimination
+      source:
+        type: AWS Trusted Advisor
+        check: Amazon S3 Incomplete Multipart Upload Abort Configuration
+        tool: AWS Trusted Advisor / S3 ListMultipartUploads API / S3 Storage Lens
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html#mpu-abort-incomplete-mpu-lifecycle-config
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          Bucket has incomplete multipart uploads older than threshold AND
+          no lifecycle rule to abort incomplete multipart uploads is configured
+        parameters:
+          min_upload_age_days: 7
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag S3 buckets with incomplete multipart uploads older than 7 days
+          and no AbortIncompleteMultipartUpload lifecycle rule.
+          Incomplete parts are charged at the standard S3 storage rate ($0.023/GB/month)
+          despite being inaccessible.
+          Recommended actions:
+          (1) Add a lifecycle rule to abort incomplete multipart uploads after 7 days:
+              Action: AbortIncompleteMultipartUpload — DaysAfterInitiation: 7,
+          (2) Manually abort existing incomplete uploads using:
+              aws s3api list-multipart-uploads --bucket BUCKET_NAME
+              aws s3api abort-multipart-upload --bucket BUCKET_NAME --key KEY --upload-id ID,
+          (3) Enable S3 Storage Lens to monitor incomplete upload accumulation across all buckets,
+          (4) Use S3 Batch Operations to clean up existing incomplete uploads at scale.
+        estimated_savings: Full storage cost of all incomplete multipart upload parts ($0.023/GB/month).
+
+  - rule:
+      name: s3-versioning-without-noncurrent-expiry
+      description: >
+        Detects S3 buckets with versioning enabled but no lifecycle rule to expire noncurrent
+        object versions. Versioned buckets accumulate old versions indefinitely, which can
+        multiply storage costs by 2-10x compared to a single-version bucket, especially
+        for write-heavy workloads.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: waste_elimination
+      source:
+        type: S3 API — GetBucketVersioning + GetBucketLifecycleConfiguration
+        tool: S3 Storage Lens / AWS Cost Explorer / Custom Lambda
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html#lifecycle-config-conceptual-ex6
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          Bucket versioning status is Enabled AND no lifecycle rule with
+          NoncurrentVersionExpiration action exists
+        parameters:
+          recommended_noncurrent_retention_days: 30
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag versioned S3 buckets without noncurrent version expiry lifecycle rules.
+          Every PUT/DELETE on a versioned object creates a new version that retains
+          the old copy indefinitely. This can 2-10x storage costs on write-heavy buckets.
+          Recommended actions:
+          (1) Add a NoncurrentVersionExpiration lifecycle rule (e.g., expire after 30 days),
+          (2) Add a NoncurrentVersionTransition rule to move older versions to cheaper tiers
+              (S3-IA after 7 days, Glacier after 30 days) before expiry,
+          (3) Add an ExpiredObjectDeleteMarker rule to clean up delete markers,
+          (4) Use S3 Storage Lens to identify buckets with high noncurrent version size,
+          (5) Use S3 Batch Operations to delete existing excess noncurrent versions.
+        estimated_savings: 30-90% reduction on versioned bucket storage costs depending on write frequency.
+
+  - rule:
+      name: s3-standard-storage-cold-data
+      description: >
+        Detects S3 buckets where a significant proportion of objects have not been accessed
+        for 90+ days but remain in S3 Standard storage. S3 Storage Class Analysis identifies
+        these objects as candidates for S3 Standard-IA, S3 Glacier Instant Retrieval, or
+        S3 Glacier Deep Archive, yielding substantial cost savings. This is aligned with
+        AWS Trusted Advisor's S3 bucket cost optimization checks.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: S3 Storage Class Analysis + AWS Trusted Advisor
+        tool: S3 Storage Class Analysis / S3 Storage Lens / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/analytics-storage-class.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 Storage Class Analysis shows > 50% of objects by size have not been accessed in 90+ days
+          AND storage class is STANDARD
+        parameters:
+          infrequent_access_days: 90
+          cold_data_percentage_threshold: 50
+          min_bucket_size_gb: 10
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets where 50%+ of Standard storage data is cold (not accessed in 90+ days).
+          Storage class cost comparison:
+            - S3 Standard:                  $0.023/GB/month
+            - S3 Standard-IA:               $0.0125/GB/month  (+ $0.01/GB retrieval)
+            - S3 One Zone-IA:               $0.01/GB/month    (+ $0.01/GB retrieval, single AZ)
+            - S3 Glacier Instant Retrieval: $0.004/GB/month   (+ $0.03/GB retrieval)
+            - S3 Glacier Deep Archive:      $0.00099/GB/month (+ $0.02/GB retrieval, 12-48h restore)
+          Recommended actions:
+          (1) Enable S3 Storage Class Analysis on the bucket (free, results available after 30 days),
+          (2) Use the analysis results to define lifecycle transition rules,
+          (3) For archival data (compliance, backups): target Glacier Deep Archive,
+          (4) For occasionally accessed data (analytics, logs): target Standard-IA or Glacier Instant,
+          (5) Use S3 Batch Operations to move existing cold objects to cheaper storage classes.
+        estimated_savings: 46-96% on cold S3 data depending on target storage class.
+
+  - rule:
+      name: s3-bucket-missing-cost-allocation-tags
+      description: >
+        Detects S3 buckets missing mandatory cost allocation tags. S3 is often one of the
+        top 3 cost drivers in AWS accounts. Without tags, bucket-level costs cannot be
+        attributed to teams, applications, or cost centers, making FinOps showback
+        and chargeback for storage costs impossible.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: cost_visibility
+      source:
+        type: AWS Config / AWS Tag Policies
+        tool: AWS Tag Editor / S3 Storage Lens / AWS Organizations Tag Policies
+        reference: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: Bucket is missing one or more mandatory cost allocation tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Project
+            - DataClassification
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets missing mandatory cost allocation tags.
+          S3 costs appear as a single line item unless buckets are tagged and tags are
+          activated as cost allocation tags in the Billing console.
+          Recommended actions:
+          (1) Activate tags as cost allocation tags in AWS Billing → Cost Allocation Tags,
+          (2) Tag all existing buckets using AWS Tag Editor or CLI bulk operations,
+          (3) Enforce tagging with AWS Organizations Tag Policies or Service Control Policies,
+          (4) Use S3 Storage Lens to get bucket-level usage reports and correlate with tag compliance,
+          (5) Add a DataClassification tag (public/internal/confidential) for data governance.
+        estimated_savings: Indirect — enables accurate showback/chargeback and cost accountability for S3 spend.
+
+  - rule:
+      name: s3-replication-cross-region-cost-review
+      description: >
+        Detects S3 buckets with Cross-Region Replication (CRR) enabled. CRR incurs per-GB
+        replication data transfer charges in addition to storing a full copy of the data
+        in the destination region. Replication costs should be reviewed to ensure the
+        business justification (disaster recovery, compliance) outweighs the ongoing cost.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: S3 API — GetBucketReplication
+        tool: AWS Cost Explorer / S3 Storage Lens
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: Bucket has ReplicationConfiguration with destination in a different AWS region
+        parameters:
+          flag_crr_enabled: true
+          min_bucket_size_gb: 10
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag S3 buckets with Cross-Region Replication (CRR) enabled.
+          CRR costs:
+            - Data transfer per GB replicated: $0.02/GB (e.g., us-east-1 → eu-west-1)
+            - Storage in destination region: full S3 storage rate for the target storage class
+            - S3 Replication Time Control (STC) adds additional per-GB cost if enabled
+          Recommended actions:
+          (1) Confirm CRR is justified by DR requirements, compliance mandates, or latency needs,
+          (2) Apply lifecycle rules on the destination bucket to tier replicated objects to
+              S3-IA or Glacier rather than keeping them in Standard,
+          (3) Use Same-Region Replication (SRR) instead of CRR where cross-region DR is not required,
+          (4) Use S3 Replication filters to replicate only critical prefixes/tags rather than the entire bucket,
+          (5) Review and disable CRR on dev/test buckets where replication has no DR value.
+        estimated_savings: $0.02/GB in transfer costs plus 46-83% on destination storage via tiering.
+
+  - rule:
+      name: s3-request-cost-optimization
+      description: >
+        Detects S3 usage patterns with high PUT/COPY/POST/LIST request volumes that
+        significantly contribute to the monthly S3 bill beyond storage costs. High request
+        rates often indicate application-level inefficiencies, missing caching layers
+        (CloudFront), or inefficient access patterns.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer — S3 Request Cost Analysis
+        tool: AWS Cost Explorer / S3 Storage Lens / CloudWatch S3 Metrics
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/metrics-dimensions.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 request costs account for > 20% of total S3 bill for the bucket OR
+          monthly GET/HEAD request count exceeds threshold for static content buckets
+        parameters:
+          request_cost_percentage_threshold: 20
+          monthly_get_request_threshold: 1000000
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag S3 buckets where request costs are disproportionately high.
+          S3 request pricing:
+            - PUT, COPY, POST, LIST: $0.005 per 1,000 requests
+            - GET, SELECT, and others: $0.0004 per 1,000 requests
+          Common optimization strategies:
+          (1) Front S3 with Amazon CloudFront to cache GET requests and reduce origin requests
+              (CloudFront costs are typically 50-80% lower than equivalent S3 request costs),
+          (2) Use S3 Transfer Acceleration only when justified by measured latency improvement,
+          (3) Consolidate small object writes into larger batches to reduce PUT count,
+          (4) Replace frequent LIST operations with cached metadata (DynamoDB or ElastiCache),
+          (5) Enable S3 Storage Lens for per-bucket request cost breakdown and trend analysis.
+        estimated_savings: 50-80% reduction in S3 request costs with CloudFront caching.
+
+  - rule:
+      name: s3-bucket-public-access-cost-risk
+      description: >
+        Detects S3 buckets with Public Access Block settings disabled or with bucket policies
+        that allow anonymous access. Public buckets can incur unexpected egress costs from
+        unauthorized or unintended access. This is also an AWS Trusted Advisor security check.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: cost_visibility
+      source:
+        type: AWS Trusted Advisor + S3 Public Access Block Settings
+        check: Amazon S3 Bucket Permissions
+        tool: AWS Trusted Advisor / AWS Config (s3-bucket-public-read-prohibited)
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 Block Public Access settings are not fully enabled (BlockPublicAcls, IgnorePublicAcls,
+          BlockPublicPolicy, RestrictPublicBuckets not all true) OR bucket policy grants s3:GetObject
+          to Principal: "*"
+        parameters:
+          required_public_access_block:
+            BlockPublicAcls: true
+            IgnorePublicAcls: true
+            BlockPublicPolicy: true
+            RestrictPublicBuckets: true
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets with public access enabled that could cause unexpected data egress costs.
+          S3 data transfer out: $0.09/GB to internet (first 10 TB/month).
+          A publicly accessible bucket serving large files can generate unbounded egress charges.
+          Recommended actions:
+          (1) Enable all four S3 Block Public Access settings at the bucket and account level,
+          (2) If public access is intentional (e.g., static website), front with CloudFront
+              to control and cache egress — CloudFront data transfer is typically cheaper,
+          (3) Use AWS Config rule s3-bucket-public-read-prohibited to continuously audit,
+          (4) Set up AWS Budgets or Cost Anomaly Detection to alert on unexpected S3 data transfer spikes.
+        estimated_savings: Prevents unplanned egress costs ($0.09/GB) from unauthorized access.
+
+  - rule:
+      name: s3-glacier-restore-cost-monitoring
+      description: >
+        Detects when S3 Glacier or Glacier Deep Archive retrieval costs appear in the AWS bill
+        without corresponding data lifecycle review. Frequent restores from Glacier tiers can
+        make archival storage more expensive than staying in Standard-IA, negating the purpose
+        of archiving. Retrieval pricing must be monitored proactively.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer — S3 Retrieval Cost Analysis
+        tool: AWS Cost Explorer / S3 Storage Lens
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 Glacier or Deep Archive retrieval charges in the current billing period
+          exceed threshold OR retrieval frequency for archived objects exceeds expected pattern
+        parameters:
+          monthly_retrieval_cost_threshold_usd: 50
+          retrieval_types_flagged:
+            - Expedited
+            - Bulk
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag accounts with notable Glacier retrieval costs as they may indicate
+          data was archived too aggressively.
+          Glacier retrieval pricing:
+            - Glacier Instant Retrieval:   $0.03/GB (milliseconds)
+            - Glacier Flexible Retrieval:  $0.01/GB Standard (3-5h), $0.03/GB Expedited (1-5min)
+            - Glacier Deep Archive:        $0.02/GB Standard (12h), $0.05/GB Bulk
+          Recommended actions:
+          (1) If data is retrieved frequently (>monthly), promote it to Standard-IA instead,
+          (2) For one-off restores, use Bulk retrieval to minimize per-GB retrieval cost,
+          (3) Review lifecycle policies to ensure archive thresholds match actual data access patterns,
+          (4) Set up AWS Budgets alerts specifically for S3 Glacier retrieval spend to detect spikes early.
+        estimated_savings: Avoiding unnecessary retrievals; $0.01-$0.05/GB per retrieval avoided.

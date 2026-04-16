@@ -1,0 +1,54 @@
+rules:
+  - rule:
+      name: disk-over-provisioned-sku-downgrade
+      description: >
+        Detects Azure Managed Disks using Premium SSD or Ultra Disk SKUs where the actual
+        IOPS and throughput usage is consistently below what a cheaper tier (e.g., Standard
+        SSD or Premium SSD v2) would provide. Azure Advisor surfaces disk SKU downgrade
+        recommendations when IOPS/throughput utilization is low.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Advisor Cost Recommendation + Azure Monitor Metrics
+        metrics:
+          - Composite Disk Read Operations/sec
+          - Composite Disk Write Operations/sec
+          - Disk Read Bytes/sec
+          - Disk Write Bytes/sec
+        tool: Azure Advisor / Azure Monitor / Azure Migrate
+        reference: https://learn.microsoft.com/en-us/azure/advisor/advisor-cost-recommendations
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: >
+          Disk SKU is Premium_LRS or UltraSSD_LRS AND average IOPS utilization < 20% AND
+          average throughput utilization < 20% over 14-day evaluation period
+        parameters:
+          iops_utilization_threshold_percent: 20
+          throughput_utilization_threshold_percent: 20
+          evaluation_period_days: 14
+          flagged_skus:
+            - Premium_LRS
+            - UltraSSD_LRS
+            - PremiumV2_LRS
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Premium SSD or Ultra Disk disks with consistently low IOPS and throughput usage
+          that could be served by a cheaper disk SKU.
+          Azure disk SKU pricing comparison (P20 / 512 GB):
+            - Ultra Disk (custom IOPS):    ~$85.40+/month (+ IOPS provisioning cost)
+            - Premium SSD P20 (512 GB):    ~$73.73/month
+            - Standard SSD E20 (512 GB):   ~$38.40/month   (48% cheaper than Premium SSD)
+            - Standard HDD S20 (512 GB):   ~$20.32/month   (72% cheaper than Premium SSD)
+          Recommended actions:
+          (1) Check Azure Advisor Cost recommendations for specific disk downgrade suggestions,
+          (2) Review disk metrics in Azure Monitor: Metrics → Disk → IOPS/Throughput,
+          (3) For OS disks running on Standard VMs, downgrade from Premium to Standard SSD,
+          (4) For data disks with bursty I/O needs, consider Premium SSD v2 (pay per IOPS),
+          (5) Stop the VM, change the disk SKU via Azure Portal or CLI:
+              az disk update --name DISK_NAME --sku Standard_LRS --resource-group RG_NAME.
+        estimated_savings: 48-72% on disk cost per right-sized disk.

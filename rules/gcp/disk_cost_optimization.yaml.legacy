@@ -1,0 +1,328 @@
+# GCP Persistent Disk FinOps Cost Optimization Rules
+# Domain: FinOps — Cloud Cost Optimization
+# Scope: GCP Compute Engine Persistent Disks — PD-SSD, PD-Balanced, PD-Standard, PD-Extreme, Hyperdisk, Snapshots
+# Category Coverage:
+#   - Waste Elimination        (unattached disks, stale snapshots, orphaned image storage)
+#   - Right-Sizing             (over-provisioned disk types, IOPS/throughput headroom)
+#   - Rate Optimization        (disk type downgrade, snapshot schedules, regional vs zonal)
+#   - Cost Visibility          (labels, billing export)
+# Source: GCP Recommender (Idle Disk Recommender), Cloud Asset Inventory, Cloud Billing, Cloud Monitoring
+# Action: All rules use type: notify. Remediation is manual or automated via Cloud Functions / gcloud CLI.
+
+rules:
+
+  - rule:
+      name: disk-unattached-persistent-disk
+      description: >
+        Detects GCP Compute Engine persistent disks in an unattached state — disk.users is
+        empty, meaning no Compute Engine instance references the disk. Unattached disks
+        continue to bill at the full disk storage rate with no compute benefit. GCP Recommender
+        (Idle Resource Recommender) automatically flags these disks.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: GCP Recommender — Idle Disk Recommender
+        recommender_id: google.compute.disk.IdleResourceRecommender
+        tool: GCP Recommender / Cloud Asset Inventory
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/idle-disk
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.users is empty AND disk.lastAttachTimestamp older than threshold
+        parameters:
+          min_unattached_days: 7
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Compute Engine persistent disks unattached for more than 7 days.
+          GCP persistent disk monthly pricing:
+            - PD Standard (HDD):    ~$0.040/GB/month
+            - PD Balanced (SSD):    ~$0.100/GB/month
+            - PD SSD:               ~$0.170/GB/month
+            - PD Extreme (SSD):     ~$0.125/GB/month + IOPS provisioning
+            - Hyperdisk Balanced:   ~$0.100/GB/month + IOPS provisioning
+          Recommended actions:
+          (1) Review GCP Recommender Idle Resources for disk deletion recommendations:
+              gcloud recommender recommendations list
+              --recommender=google.compute.disk.IdleResourceRecommender,
+          (2) Identify the previous owner via disk.lastAttachTimestamp and disk labels,
+          (3) Create a snapshot as backup: gcloud compute disks snapshot DISK_NAME,
+          (4) Delete the disk: gcloud compute disks delete DISK_NAME --zone=ZONE,
+          (5) Automate cleanup using Cloud Functions triggered by Cloud Scheduler.
+        estimated_savings: Full disk monthly cost per deleted disk (e.g., ~$17/month per 100 GB PD-SSD).
+
+  - rule:
+      name: disk-over-provisioned-type-downgrade
+      description: >
+        Detects GCP persistent disks using SSD-class types (PD-SSD, PD-Extreme, Hyperdisk)
+        where sustained IOPS and throughput utilization is consistently below what a cheaper
+        disk type (PD-Balanced or PD-Standard) could provide. GCP Recommender surfaces disk
+        type change recommendations for over-provisioned disks.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: GCP Recommender + Cloud Monitoring Metrics
+        metrics:
+          - compute.googleapis.com/instance/disk/read_ops_count
+          - compute.googleapis.com/instance/disk/write_ops_count
+          - compute.googleapis.com/instance/disk/read_bytes_count
+          - compute.googleapis.com/instance/disk/write_bytes_count
+        tool: GCP Recommender / Cloud Monitoring / Cloud Billing
+        reference: https://cloud.google.com/compute/docs/disks/performance
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: >
+          Disk type is pd-ssd, pd-extreme, or hyperdisk-balanced AND average IOPS utilization
+          < 20% of provisioned IOPS AND average throughput < 20% of provisioned throughput
+          over 14-day evaluation period
+        parameters:
+          iops_utilization_threshold_percent: 20
+          throughput_utilization_threshold_percent: 20
+          evaluation_period_days: 14
+          flagged_disk_types:
+            - pd-ssd
+            - pd-extreme
+            - hyperdisk-balanced
+            - hyperdisk-extreme
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag SSD-class disks with consistently low IOPS and throughput utilization.
+          GCP disk type cost comparison (per GB/month):
+            - PD Extreme:        ~$0.125/GB + $0.000125/provisioned IOPS
+            - PD SSD:            ~$0.170/GB   (most expensive balanced type)
+            - PD Balanced:       ~$0.100/GB   (41% cheaper than PD SSD)
+            - PD Standard (HDD): ~$0.040/GB   (76% cheaper than PD SSD)
+          Recommended actions:
+          (1) Review Cloud Monitoring disk I/O metrics for 30 days to confirm low usage,
+          (2) Snapshot the disk before changing type for safe rollback,
+          (3) Create a new disk of the cheaper type from the snapshot:
+              gcloud compute disks create NEW_DISK --source-snapshot=SNAPSHOT
+              --type=pd-balanced --zone=ZONE,
+          (4) Detach the old disk, attach new disk, test application, then delete old disk,
+          (5) Update Terraform/Deployment Manager IaC to use pd-balanced as default.
+        estimated_savings: 41-76% per disk — ~$7/month per 100 GB switching from PD-SSD to PD-Balanced.
+
+  - rule:
+      name: disk-stale-snapshot
+      description: >
+        Detects Compute Engine disk snapshots older than the retention threshold that are not
+        part of any snapshot schedule or Cloud Backup policy. Manual GCP snapshots are retained
+        indefinitely unless explicitly deleted. Over time, stale snapshots can accumulate
+        substantial cloud storage costs.
+      provider: gcp
+      cloud: gcp
+      resource: disk_snapshot
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Compute Engine API — snapshot.creationTimestamp
+        tool: Cloud Asset Inventory / gcloud compute snapshots list
+        reference: https://cloud.google.com/compute/docs/disks/scheduled-snapshots
+      condition:
+        resource_type: compute.googleapis.com/Snapshot
+        check: snapshot.creationTimestamp older than retention threshold AND not part of a snapshot schedule policy
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag Compute Engine snapshots older than 90 days not managed by a snapshot schedule.
+          GCP snapshot storage pricing:
+            - Multi-region: ~$0.026/GB/month
+            - Regional:     ~$0.020/GB/month
+          Note: Only changed blocks are stored (incremental), but cumulative delta size
+          grows over time for frequently modified disks.
+          Recommended actions:
+          (1) Attach automated snapshot schedules to all disks:
+              gcloud compute resource-policies create snapshot-schedule POLICY_NAME
+              --max-retention-days=90 --start-time=04:00 --daily-schedule,
+          (2) Delete stale manual snapshots:
+              gcloud compute snapshots delete SNAPSHOT_NAME,
+          (3) List all snapshots older than 90 days:
+              gcloud compute snapshots list --filter="creationTimestamp<'YYYY-MM-DD'",
+          (4) Label snapshots with reason and expiryDate for lifecycle tracking,
+          (5) Use Cloud Functions to enforce retention on manual snapshots automatically.
+        estimated_savings: ~$0.020-$0.026/GB/month per deleted snapshot.
+
+  - rule:
+      name: disk-missing-required-labels
+      description: >
+        Detects Compute Engine persistent disks missing mandatory cost allocation labels.
+        GCP uses labels as the primary mechanism for cost attribution in Cloud Billing reports
+        and Budget alert scoping. Unlabeled disks appear as unallocated spend in BigQuery
+        billing export, preventing team-level and application-level cost attribution.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: cost_visibility
+      source:
+        type: Cloud Asset Inventory — disk label check
+        tool: Cloud Asset Inventory / Organization Policy / BigQuery Billing Export
+        reference: https://cloud.google.com/resource-manager/docs/creating-managing-labels
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: Disk labels do not include all required label keys
+        parameters:
+          required_labels:
+            - cost-center
+            - owner
+            - environment
+            - team
+            - application
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine disks missing mandatory cost allocation labels.
+          GCP disks created automatically by GKE node pools, managed instance groups,
+          or VM deployments often inherit no labels — creating billing attribution gaps.
+          Recommended actions:
+          (1) Apply labels to existing disks:
+              gcloud compute disks add-labels DISK_NAME --zone=ZONE
+              --labels=cost-center=eng,environment=prod,team=data,
+          (2) Use Organization Policy custom constraints to require labels on disk creation,
+          (3) In Terraform: always include labels block in google_compute_disk resources,
+          (4) Use the Provider-level default_labels in Terraform GCP provider to apply labels universally,
+          (5) Query unlabeled disks via Cloud Asset Inventory for bulk remediation.
+        estimated_savings: Indirect — enables accurate cost attribution and chargeback for disk spend.
+
+  - rule:
+      name: disk-zonal-vs-regional-review
+      description: >
+        Detects Compute Engine regional persistent disks (replicated across two zones) used
+        for workloads that do not require cross-zone data replication. Regional PD costs
+        approximately 2x the equivalent zonal PD. Workloads where application-level
+        replication already exists (e.g., databases with replication, GKE with node redundancy)
+        may not need regional PD redundancy.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: Compute Engine API — disk replicaZones field
+        tool: Cloud Asset Inventory / Cloud Billing Analysis
+        reference: https://cloud.google.com/compute/docs/disks/regional-persistent-disk
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.replicaZones is not empty (regional PD) AND attached workload has application-level replication
+        parameters:
+          flag_regional_disks: true
+          min_disk_size_gb: 64
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag regional persistent disks where workload-level redundancy may already exist.
+          Regional PD vs Zonal PD cost comparison (PD-SSD, 500 GB):
+            - Zonal PD-SSD:   ~$85.00/month (~$0.170/GB/month)
+            - Regional PD-SSD: ~$170.00/month (~$0.340/GB/month) — 2x cost for cross-zone replication
+          Workloads where regional PD may be unnecessary:
+            - Databases with built-in replication (Cloud SQL, Spanner, MySQL with replication),
+            - GKE StatefulSets where pod anti-affinity + app replication provides redundancy,
+            - Dev/test workloads with no HA requirements.
+          Recommended actions:
+          (1) Confirm whether the attached workload has its own data redundancy mechanism,
+          (2) If redundancy is application-managed, migrate to zonal PD to halve disk cost,
+          (3) Take a snapshot, create a zonal disk from it, and update the VM attachment,
+          (4) For stateful GKE workloads, review StorageClass definitions for regional PD usage.
+        estimated_savings: ~50% on disk cost per disk migrated from regional to zonal PD.
+
+  - rule:
+      name: disk-pd-ssd-dev-test-downgrade
+      description: >
+        Detects Compute Engine PD-SSD disks attached to instances labeled as non-production
+        (dev, test, staging, sandbox, qa). Non-production workloads rarely require PD-SSD
+        latency and IOPS guarantees and can run effectively on PD-Balanced or PD-Standard,
+        with significant cost savings and no meaningful performance impact.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: Label-based policy + Compute Engine API disk type check
+        tool: Cloud Asset Inventory / Cloud Billing
+        reference: https://cloud.google.com/compute/docs/disks
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.type is pd-ssd AND attached instance has environment label in non-prod list
+        parameters:
+          non_prod_environment_labels:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+          flagged_disk_type: pd-ssd
+          recommended_disk_type: pd-balanced
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag PD-SSD disks on non-production instances.
+          Cost comparison (per 100 GB/month):
+            - PD SSD:      ~$17.00/month
+            - PD Balanced: ~$10.00/month  (41% cheaper, adequate for dev/test)
+            - PD Standard: ~$4.00/month   (76% cheaper, suitable for non-I/O-sensitive workloads)
+          Recommended actions:
+          (1) Stop the non-prod instance,
+          (2) Create a snapshot of the PD-SSD disk,
+          (3) Create a new PD-Balanced disk from the snapshot:
+              gcloud compute disks create NEW_DISK_NAME --source-snapshot=SNAPSHOT_NAME
+              --type=pd-balanced --zone=ZONE --size=SIZE,
+          (4) Detach old disk, attach new disk, verify the instance works, delete old disk,
+          (5) Update IaC templates: set default disk type to pd-balanced for non-prod environments.
+        estimated_savings: 41-76% per disk — ~$7/month per 100 GB downgraded from PD-SSD to PD-Balanced.
+
+  - rule:
+      name: disk-no-snapshot-schedule
+      description: >
+        Detects Compute Engine persistent disks (above a size threshold) that are not covered
+        by any automated snapshot schedule resource policy. Disks without an automated schedule
+        rely on manual snapshots, which are often missed or forgotten, creating both data
+        protection gaps and potential one-time costs from manual recovery operations.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: cost_visibility
+      source:
+        type: Compute Engine API — disk.resourcePolicies field
+        tool: Cloud Asset Inventory / gcloud compute disks describe
+        reference: https://cloud.google.com/compute/docs/disks/scheduled-snapshots
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.resourcePolicies is empty AND disk.sizeGb >= threshold
+        parameters:
+          min_disk_size_gb: 50
+          check_resource_policies: true
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine disks >= 50 GB with no automated snapshot schedule.
+          Without snapshot schedules, data protection depends on manual operations that
+          are easily forgotten, and unplanned disk failures can lead to expensive recovery.
+          Snapshot cost: ~$0.026/GB/month (multi-region), only incremental blocks charged.
+          Recommended actions:
+          (1) Create a snapshot schedule resource policy:
+              gcloud compute resource-policies create snapshot-schedule POLICY_NAME
+              --region=REGION --max-retention-days=30 --start-time=03:00 --daily-schedule,
+          (2) Attach the schedule to the disk:
+              gcloud compute disks add-resource-policies DISK_NAME --zone=ZONE
+              --resource-policies=POLICY_NAME,
+          (3) Use a snapshot retention of 7-30 days depending on RPO requirements,
+          (4) For regional disks, use multi-region snapshot storage for geographic redundancy,
+          (5) Apply schedules at scale via Terraform or Deployment Manager to all production disks.
+        estimated_savings: Avoids unplanned recovery costs; snapshot cost is ~$2.60/month per 100 GB.

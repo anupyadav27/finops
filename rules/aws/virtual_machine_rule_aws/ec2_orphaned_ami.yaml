@@ -1,0 +1,32 @@
+rules:
+  - rule:
+      name: ec2-orphaned-ami
+      description: Detects custom AMIs that are not referenced by any active launch template, Auto Scaling Group, or recent instance launch. Orphaned AMIs and their backing EBS snapshots incur ongoing storage costs.
+      cloud: aws
+      provider: aws
+      resource: image
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS API — describe-images (owner self) cross-referenced with launch templates and ASGs
+        tool: Custom Lambda / AWS Trusted Advisor
+        reference: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/deregister-ami.html
+      condition:
+        resource_type: AWS::EC2::Image
+        check: AMI CreationDate older than threshold AND not referenced by any launch template, ASG, or instance launched in the past 90 days
+        parameters:
+          age_days_threshold: 90
+          check_launch_templates: true
+          check_autoscaling_groups: true
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag custom AMIs not used in any active launch configuration or recent deployment.
+          Each AMI stores one or more EBS snapshots ($0.05/GB/month).
+          A single AMI can reference multiple 50-200GB snapshots.
+          Recommended actions:
+          (1) Deregister the AMI (this does not delete backing snapshots),
+          (2) Delete the associated EBS snapshots after confirming AMI is no longer needed,
+          (3) Implement an AMI lifecycle policy: tag AMIs with expiry dates and automate cleanup via Lambda.
+        estimated_savings: $0.05/GB/month per snapshot referenced by the AMI.

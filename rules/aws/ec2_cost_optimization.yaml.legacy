@@ -1,0 +1,492 @@
+# AWS EC2 FinOps Cost Optimization Rules
+# Domain: FinOps — Cloud Cost Optimization
+# Scope: AWS EC2 Virtual Machines and associated compute resources
+# Category Coverage:
+#   - Waste Elimination        (idle, stopped, orphaned resources)
+#   - Right-Sizing             (over-provisioned instances and disks)
+#   - Rate Optimization        (Savings Plans, Reserved Instances coverage)
+#   - Cost Visibility          (tagging, cost allocation)
+#   - Previous-Gen Migration   (old instance families)
+#   - Disk & Network Waste     (unattached volumes, EIPs, stale snapshots)
+# Action: All rules use type: notify (report + alert). Remediation is manual or automated via workflow.
+
+rules:
+
+  - rule:
+      name: ec2-underutilized-instance
+      description: Detects EC2 instances with consistently low CPU utilization (default threshold 5% average over 14 days). Underutilized instances are the single largest source of EC2 waste.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: CloudWatch Metric + AWS Compute Optimizer
+        metric: CPUUtilization
+        tool: AWS Compute Optimizer / AWS Cost Explorer — Idle Resource Recommendations
+        reference: https://docs.aws.amazon.com/compute-optimizer/latest/ug/view-ec2-recommendations.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Average CPUUtilization < 5% over the last 14 days AND instance state is running
+        parameters:
+          cpu_threshold_percent: 5
+          evaluation_period_days: 14
+          instance_states:
+            - running
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag running EC2 instances with average CPU below 5% for 14+ days.
+          These instances are idle or severely underutilized. Recommended actions:
+          (1) Stop and evaluate if the workload can be terminated,
+          (2) Right-size to a smaller instance type,
+          (3) Schedule start/stop for non-production instances using AWS Instance Scheduler.
+        estimated_savings: Up to 100% of instance hourly cost if terminated; 40-60% if right-sized.
+
+  - rule:
+      name: ec2-stopped-instance-long-term
+      description: Detects EC2 instances stopped for more than 30 days. Stopped instances do not incur compute charges but continue to accrue costs for attached EBS volumes and any associated Elastic IPs.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS Config Managed Rule
+        identifier: EC2_STOPPED_INSTANCE
+        tool: AWS Config / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/config/latest/developerguide/ec2-stopped-instance.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Instance state is stopped AND state transition time exceeds threshold
+        parameters:
+          stopped_days_threshold: 30
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag EC2 instances stopped for more than 30 days. While compute billing is paused,
+          attached EBS volumes and reserved Elastic IPs continue to incur charges.
+          Recommended actions:
+          (1) Create a snapshot and terminate the instance if no longer needed,
+          (2) Tag with a planned restart date if intentionally stopped,
+          (3) Automate lifecycle cleanup using AWS Lambda + EventBridge.
+        estimated_savings: EBS gp3 storage ~$0.08/GB/month + any EIP idle charges.
+
+  - rule:
+      name: ec2-previous-generation-instance
+      description: Detects EC2 instances running on previous-generation families (t2, m3, m4, c3, c4, r3, r4, i2, d2, etc.). Current-generation equivalents offer better price-performance ratios.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: right_sizing
+      source:
+        type: AWS Compute Optimizer
+        tool: AWS Compute Optimizer / AWS Trusted Advisor
+        reference: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-types.html#current-gen-instances
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Instance type family is in previous-generation list
+        parameters:
+          previous_generation_families:
+            - t2
+            - m3
+            - m4
+            - c3
+            - c4
+            - r3
+            - r4
+            - i2
+            - d2
+            - hs1
+            - g2
+            - cg1
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag instances running previous-generation instance types.
+          Current-generation equivalents (t3/t4g, m5/m6i/m7i, c5/c6i/c7i, r5/r6i) deliver
+          up to 40% better price-performance with no additional cost.
+          Recommended actions:
+          (1) Use AWS Compute Optimizer to get specific right-sizing recommendations,
+          (2) Migrate to graviton-based instances (t4g, m7g, c7g) for up to 20% additional savings,
+          (3) Schedule migration during the next maintenance window.
+        estimated_savings: 10-40% cost reduction per instance.
+
+  - rule:
+      name: ec2-right-sizing-over-provisioned
+      description: Detects EC2 instances flagged by AWS Compute Optimizer as OVER_PROVISIONED, meaning the instance can be downsized to a smaller type without degrading application performance.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: right_sizing
+      source:
+        type: AWS Compute Optimizer Recommendation
+        recommendation_finding: OVER_PROVISIONED
+        tool: AWS Compute Optimizer
+        reference: https://docs.aws.amazon.com/compute-optimizer/latest/ug/view-ec2-recommendations.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Compute Optimizer finding is OVER_PROVISIONED AND at least one recommended option exists with lower cost
+        parameters:
+          finding_type: OVER_PROVISIONED
+          min_savings_percent: 10
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag instances marked OVER_PROVISIONED by AWS Compute Optimizer.
+          Compute Optimizer analyzes 14 days of CloudWatch metrics (CPU, memory via CW agent,
+          network, disk I/O) to identify the optimal instance type.
+          Recommended actions:
+          (1) Review the recommended instance types in AWS Compute Optimizer console,
+          (2) Test the recommended type in a non-production environment,
+          (3) Use EC2 Instance type change (stop, change, start) or launch template update.
+        estimated_savings: 20-50% of instance cost depending on degree of over-provisioning.
+
+  - rule:
+      name: ec2-missing-cost-allocation-tags
+      description: Detects EC2 instances missing mandatory cost allocation tags. Without proper tagging, cloud spend cannot be attributed to teams, products, or cost centers, making FinOps showback and chargeback impossible.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: cost_visibility
+      source:
+        type: AWS Config Custom Rule / Tag Policy
+        tool: AWS Tag Editor / AWS Organizations Tag Policies / AWS Config
+        reference: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Instance is missing one or more mandatory cost allocation tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Project
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag EC2 instances missing mandatory cost allocation tags.
+          Untagged resources make it impossible to allocate costs to business units, teams,
+          or products in cost reports and dashboards.
+          Recommended actions:
+          (1) Enforce tag policies at the AWS Organizations level using Tag Policies,
+          (2) Use AWS Config rule required-tags to auto-detect and alert on missing tags,
+          (3) Implement tag-on-create enforcement using Service Control Policies (SCPs),
+          (4) Use AWS Tag Editor for bulk retroactive tagging.
+        estimated_savings: Indirect — enables accurate showback/chargeback and accountability.
+
+  - rule:
+      name: ec2-low-savings-plan-coverage
+      description: Detects when EC2 or Compute Savings Plan coverage for the account falls below the target threshold (default 80%). Low coverage means excess on-demand spend that could be committed at a discount.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer Savings Plans Coverage Report
+        tool: AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/savingsplans/latest/userguide/ce-sp-coverage.html
+      condition:
+        resource_type: account_or_ou
+        check: Savings Plans coverage percentage < target threshold over trailing 30 days
+        parameters:
+          coverage_threshold_percent: 80
+          evaluation_period_days: 30
+          savings_plan_types:
+            - ComputeSavingsPlans
+            - EC2InstanceSavingsPlans
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag accounts where Savings Plan coverage falls below 80%.
+          On-demand pricing is the most expensive compute pricing model.
+          Savings Plans provide up to 66% discount over on-demand for a 1 or 3 year commitment.
+          Recommended actions:
+          (1) Use AWS Cost Explorer Savings Plans recommendations to calculate optimal commitment,
+          (2) Prefer Compute Savings Plans over EC2 Instance Savings Plans for flexibility
+              across instance families, sizes, and regions,
+          (3) Purchase Savings Plans in monthly intervals to manage commitment risk.
+        estimated_savings: Up to 66% vs on-demand for committed baseline workloads.
+
+  - rule:
+      name: ec2-unused-reserved-instance
+      description: Detects Reserved Instances (RIs) in the account that have zero or very low utilization. Unused RIs represent sunk commitment cost with no corresponding compute benefit.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer Reserved Instance Utilization Report
+        tool: AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/cost-management/latest/userguide/ce-ris.html
+      condition:
+        resource_type: AWS::EC2::ReservedInstance
+        check: RI utilization percentage < threshold over trailing 30 days
+        parameters:
+          utilization_threshold_percent: 50
+          evaluation_period_days: 30
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Reserved Instances with utilization below 50%.
+          Unused RIs represent wasted commitment spend.
+          Recommended actions:
+          (1) List unused RIs on the AWS Reserved Instance Marketplace to recover partial cost,
+          (2) Modify RIs to match current instance usage (size or family if convertible),
+          (3) Avoid purchasing RIs for volatile workloads — use Savings Plans instead,
+          (4) Set a RI utilization alert in AWS Budgets.
+        estimated_savings: 100% of unused RI hourly commitment cost.
+
+  - rule:
+      name: ec2-unattached-ebs-volume
+      description: Detects EBS volumes in an available (unattached) state. Unattached volumes continue to be billed at the full storage rate with no workload benefit.
+      cloud: aws
+      provider: aws
+      resource: disk
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS Config Managed Rule
+        identifier: EC2_VOLUME_INUSE_CHECK
+        tool: AWS Config / AWS Trusted Advisor
+        reference: https://docs.aws.amazon.com/config/latest/developerguide/ec2-volume-inuse-check.html
+      condition:
+        resource_type: AWS::EC2::Volume
+        check: Volume state is available (not in-use)
+        parameters:
+          min_age_days: 7
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag EBS volumes in available state for more than 7 days.
+          Unattached volumes incur storage charges with zero compute benefit and
+          may contain sensitive residual data.
+          Recommended actions:
+          (1) Verify the volume is no longer needed by checking tags and the instance it was last attached to,
+          (2) Create a final snapshot before deletion for data recovery,
+          (3) Delete the volume if confirmed unused,
+          (4) Automate detection using AWS Trusted Advisor or a Lambda function triggered by CloudWatch Events.
+        estimated_savings: gp3 ~$0.08/GB/month, io1/io2 up to $0.125/GB/month.
+
+  - rule:
+      name: ec2-oversized-ebs-volume
+      description: Detects EBS volumes with consistently low read/write throughput and IOPS relative to their provisioned capacity. Over-provisioned volumes waste spend on unused storage capacity.
+      cloud: aws
+      provider: aws
+      resource: disk
+      service: ec2
+      finops_category: right_sizing
+      source:
+        type: CloudWatch Metrics
+        metrics:
+          - VolumeReadOps
+          - VolumeWriteOps
+          - VolumeReadBytes
+          - VolumeWriteBytes
+        tool: AWS Compute Optimizer (EBS volume recommendations)
+        reference: https://docs.aws.amazon.com/compute-optimizer/latest/ug/view-ebs-recommendations.html
+      condition:
+        resource_type: AWS::EC2::Volume
+        check: Volume size > threshold AND average IOPS/throughput utilization < 20% over 14 days
+        parameters:
+          min_volume_size_gb: 100
+          iops_utilization_threshold_percent: 20
+          evaluation_period_days: 14
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag EBS volumes significantly larger than their actual usage patterns.
+          Over-provisioned volumes — especially io1/io2 PIOPS volumes — are expensive.
+          Recommended actions:
+          (1) Review Compute Optimizer EBS recommendations for right-sized alternatives,
+          (2) Migrate from io1/io2 to gp3 where PIOPS are not needed (gp3 is 20% cheaper than gp2),
+          (3) Resize volumes (note: EBS volumes can only be increased in size, not shrunk — plan carefully),
+          (4) For io1/io2, reduce provisioned IOPS if utilization is consistently low.
+        estimated_savings: 20-60% on EBS costs depending on volume type and size delta.
+
+  - rule:
+      name: ec2-stale-ebs-snapshot
+      description: Detects EBS snapshots older than the retention threshold that are not associated with an AMI or an active AWS Backup policy. Stale snapshots accumulate S3-backed storage costs indefinitely.
+      cloud: aws
+      provider: aws
+      resource: disk_snapshot
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS API — describe-snapshots filtered by OwnerId
+        tool: AWS Trusted Advisor / AWS Backup / custom Lambda
+        reference: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ebs-deleting-snapshot.html
+      condition:
+        resource_type: AWS::EC2::Snapshot
+        check: Snapshot StartTime older than retention threshold AND not referenced by any AMI AND not managed by AWS Backup
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag EBS snapshots older than 90 days that are not linked to an AMI or Backup plan.
+          Manual snapshots are retained indefinitely unless explicitly deleted and
+          are charged at $0.05/GB/month.
+          Recommended actions:
+          (1) Use AWS Backup or Data Lifecycle Manager (DLM) to enforce automated snapshot retention policies,
+          (2) Delete manually created snapshots that have exceeded the retention window,
+          (3) Tag snapshots with creation context and expiry date to simplify lifecycle management.
+        estimated_savings: $0.05/GB/month per deleted snapshot.
+
+  - rule:
+      name: ec2-unattached-elastic-ip
+      description: Detects Elastic IP addresses allocated to the account but not associated with a running EC2 instance or in-use ENI. AWS charges an hourly fee for idle EIPs.
+      cloud: aws
+      provider: aws
+      resource: network
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS Config Managed Rule
+        identifier: EIP_ATTACHED
+        tool: AWS Trusted Advisor / AWS Config
+        reference: https://docs.aws.amazon.com/config/latest/developerguide/eip-attached.html
+      condition:
+        resource_type: AWS::EC2::EIP
+        check: associationId is null (EIP not associated with any instance or ENI)
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag Elastic IP addresses not associated with any running resource.
+          AWS charges ~$0.005/hour (~$3.65/month) per unattached EIP, and additional charges
+          apply for EIPs attached to stopped instances.
+          Recommended actions:
+          (1) Release unneeded EIPs immediately from the EC2 console or CLI,
+          (2) Use AWS Cost Anomaly Detection to alert when idle EIP count increases,
+          (3) Prefer DNS-based routing over EIPs where possible.
+        estimated_savings: ~$3.65/month per unattached EIP.
+
+  - rule:
+      name: ec2-orphaned-ami
+      description: Detects custom AMIs that are not referenced by any active launch template, Auto Scaling Group, or recent instance launch. Orphaned AMIs and their backing EBS snapshots incur ongoing storage costs.
+      cloud: aws
+      provider: aws
+      resource: image
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS API — describe-images (owner self) cross-referenced with launch templates and ASGs
+        tool: Custom Lambda / AWS Trusted Advisor
+        reference: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/deregister-ami.html
+      condition:
+        resource_type: AWS::EC2::Image
+        check: AMI CreationDate older than threshold AND not referenced by any launch template, ASG, or instance launched in the past 90 days
+        parameters:
+          age_days_threshold: 90
+          check_launch_templates: true
+          check_autoscaling_groups: true
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag custom AMIs not used in any active launch configuration or recent deployment.
+          Each AMI stores one or more EBS snapshots ($0.05/GB/month).
+          A single AMI can reference multiple 50-200GB snapshots.
+          Recommended actions:
+          (1) Deregister the AMI (this does not delete backing snapshots),
+          (2) Delete the associated EBS snapshots after confirming AMI is no longer needed,
+          (3) Implement an AMI lifecycle policy: tag AMIs with expiry dates and automate cleanup via Lambda.
+        estimated_savings: $0.05/GB/month per snapshot referenced by the AMI.
+
+  - rule:
+      name: ec2-instance-scheduler-missing
+      description: Detects non-production EC2 instances (based on Environment tag) that run 24/7 without an instance scheduling configuration. Non-prod instances running overnight and on weekends waste significant budget.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: Tag-based policy check + AWS Instance Scheduler
+        tool: AWS Instance Scheduler / custom Lambda
+        reference: https://aws.amazon.com/solutions/implementations/instance-scheduler-on-aws/
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: >
+          Instance has Environment tag equal to dev/test/staging/qa AND
+          instance is running outside of business hours OR has no Schedule tag defined
+        parameters:
+          non_prod_environment_tags:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+          schedule_tag_key: Schedule
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag non-production EC2 instances without a defined runtime schedule.
+          Non-prod instances running 24/7 when they are only needed 8-10 hours/day, 5 days/week,
+          waste ~65% of their hourly cost.
+          Recommended actions:
+          (1) Deploy AWS Instance Scheduler and define start/stop schedules,
+          (2) Add a 'Schedule' tag to instances pointing to the relevant schedule,
+          (3) For dev environments, consider using Auto Scaling schedules or spot instances,
+          (4) Target: non-prod running only during business hours (8am-6pm, Mon-Fri).
+        estimated_savings: Up to 65% of non-prod instance compute cost.
+
+  - rule:
+      name: ec2-graviton-migration-opportunity
+      description: Detects x86-based EC2 instances (Intel/AMD) running workloads that are compatible with AWS Graviton (ARM64) processors. Graviton3/4 instances offer up to 20% lower cost than equivalent x86 instances.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: rate_optimization
+      source:
+        type: AWS Compute Optimizer
+        tool: AWS Compute Optimizer (cross-family recommendations)
+        reference: https://aws.amazon.com/ec2/graviton/
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: >
+          Instance architecture is x86_64 AND Compute Optimizer recommends a graviton-based
+          equivalent (e.g., m7g, c7g, r7g, t4g) with equal or better performance
+        parameters:
+          architectures_to_flag:
+            - x86_64
+          graviton_families:
+            - t4g
+            - m6g
+            - m7g
+            - c6g
+            - c7g
+            - r6g
+            - r7g
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag x86 instances where an equivalent Graviton instance is available at lower cost.
+          AWS Graviton3/4 instances offer the same or better price-performance as x86 equivalents
+          with up to 20% lower cost and 60% less energy.
+          Recommended actions:
+          (1) Validate application compatibility with ARM64 (most Linux workloads, containers, and
+              Java/Python/Go/Node.js runtimes are compatible),
+          (2) Test on a Graviton instance in a non-production environment,
+          (3) Update launch templates or AMIs to use ARM64 architecture.
+        estimated_savings: Up to 20% reduction in instance hourly cost.

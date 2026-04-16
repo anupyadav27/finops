@@ -1,0 +1,37 @@
+rules:
+  - rule:
+      name: disk-orphaned-disk-export-uri
+      description: >
+        Detects Azure Managed Disks with an active Shared Access Signature (SAS) export URI
+        that has been active for an extended period. Long-lived SAS URIs generated for disk
+        exports (e.g., for download or cross-subscription copy) lock the disk and sometimes
+        indicate forgotten in-progress operations that hold up disk lifecycle management.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — disk accessState property
+        tool: Azure Resource Graph / Azure Monitor Activity Log
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/windows/disks-upload-vhd-to-managed-disk-powershell
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: properties.diskAccessId is not null AND accessState is ActiveSAS for > threshold
+        parameters:
+          max_sas_active_hours: 48
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Managed Disks with an active SAS URI for more than 48 hours.
+          While SAS-locked disks do not incur additional charges, they cannot be deleted,
+          resized, or attached while active. Forgotten SAS exports prevent cost optimization
+          actions like deletion or right-sizing of unattached disks.
+          Recommended actions:
+          (1) Check if the export operation is still in progress or has been completed/abandoned,
+          (2) Revoke the SAS URI for disks where the export is complete:
+              az disk revoke-access --name DISK_NAME --resource-group RG_NAME,
+          (3) Delete the disk if the export was completed and the disk is no longer needed,
+          (4) Use Azure Monitor activity log alerts to notify when disk SAS URIs are generated.
+        estimated_savings: Unblocks deletion of unused disks; enables right-sizing actions.

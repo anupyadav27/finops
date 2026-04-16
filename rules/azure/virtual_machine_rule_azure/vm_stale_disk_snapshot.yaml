@@ -1,0 +1,31 @@
+rules:
+  - rule:
+      name: vm-stale-disk-snapshot
+      description: Detects Azure Managed Disk snapshots older than the retention threshold that are not part of an active Azure Backup vault or recovery services policy. Stale snapshots accumulate unnecessary storage costs.
+      cloud: azure
+      provider: azure
+      resource: disk_snapshot
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — snapshot timeCreated property
+        tool: Azure Resource Graph / Azure Backup
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/snapshot-copy-managed-disk
+      condition:
+        resource_type: Microsoft.Compute/snapshots
+        check: timeCreated older than retention threshold AND not linked to Azure Backup vault
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag disk snapshots older than 90 days not managed by Azure Backup.
+          Manual snapshots are retained indefinitely unless explicitly deleted and
+          are charged based on the changed data size (LRS ~$0.06/GB/month).
+          Recommended actions:
+          (1) Enable Azure Backup for VMs to manage snapshot lifecycle automatically,
+          (2) Delete manually created snapshots that have exceeded the retention window,
+          (3) Tag all snapshots with creation reason and expiry date,
+          (4) Use Azure Policy to enforce snapshot retention policies.
+        estimated_savings: ~$0.06/GB/month per deleted snapshot (LRS pricing).

@@ -1,0 +1,14 @@
+{
+  "account_id": "109038807100",
+  "provider": "aws",
+  "tenant_id": "finops-user",
+  "total_assets_scanned": 0,
+  "total_rules_evaluated": 48,
+  "summary": {
+    "total": 0,
+    "by_severity": {},
+    "by_finops_category": {}
+  },
+  "scan_result": null,
+  "recommendations": []
+}

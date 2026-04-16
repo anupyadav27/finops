@@ -1,0 +1,52 @@
+rules:
+  - rule:
+      name: s3-intelligent-tiering-not-enabled
+      description: >
+        Detects S3 buckets with variable or unpredictable access patterns that do not use
+        S3 Intelligent-Tiering. Intelligent-Tiering automatically moves objects between
+        access tiers based on observed access frequency, eliminating the need for manual
+        lifecycle rule tuning and achieving optimal cost without retrieval cost risk.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: S3 Storage Lens — Storage Class Analysis
+        tool: S3 Storage Lens / S3 Storage Class Analysis / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/intelligent-tiering.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          Bucket has majority of objects in S3 Standard AND access patterns are infrequent
+          or irregular (S3 Storage Class Analysis shows infrequent access) AND
+          Intelligent-Tiering is not configured
+        parameters:
+          infrequent_access_threshold_days: 30
+          min_bucket_size_gb: 5
+        evaluate:
+          - field: metadata.size_gb
+            op: ge
+            param: min_bucket_size_gb
+            on_null: pass
+          - field: metadata.intelligent_tiering_enabled
+            op: is_false
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag buckets where S3 Storage Class Analysis indicates mixed or infrequent access
+          patterns but Intelligent-Tiering has not been enabled.
+          S3 Intelligent-Tiering tiers and pricing:
+            - Frequent Access tier:         $0.023/GB/month (same as Standard)
+            - Infrequent Access tier:       $0.0125/GB/month (after 30 days no access)
+            - Archive Instant Access tier:  $0.004/GB/month (after 90 days no access)
+            - Archive Access tier:          $0.0036/GB/month (after 90-270 days, optional)
+            - Deep Archive Access tier:     $0.00099/GB/month (after 180-730 days, optional)
+          Monitoring fee: $0.0025 per 1,000 objects (charged if < 128 KB objects).
+          Recommended actions:
+          (1) Enable S3 Storage Class Analysis first to identify access patterns (takes 30 days),
+          (2) Enable Intelligent-Tiering on the bucket or at the object level via PutObject StorageClass,
+          (3) For new buckets with unknown access patterns, default to Intelligent-Tiering immediately,
+          (4) Use S3 Batch Operations to transition existing objects to Intelligent-Tiering at scale.
+        estimated_savings: 40-90% reduction in S3 storage costs for infrequently accessed data.

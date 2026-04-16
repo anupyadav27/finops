@@ -1,0 +1,31 @@
+rules:
+  - rule:
+      name: ec2-unused-reserved-instance
+      description: Detects Reserved Instances (RIs) in the account that have zero or very low utilization. Unused RIs represent sunk commitment cost with no corresponding compute benefit.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer Reserved Instance Utilization Report
+        tool: AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/cost-management/latest/userguide/ce-ris.html
+      condition:
+        resource_type: AWS::EC2::ReservedInstance
+        check: RI utilization percentage < threshold over trailing 30 days
+        parameters:
+          utilization_threshold_percent: 50
+          evaluation_period_days: 30
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Reserved Instances with utilization below 50%.
+          Unused RIs represent wasted commitment spend.
+          Recommended actions:
+          (1) List unused RIs on the AWS Reserved Instance Marketplace to recover partial cost,
+          (2) Modify RIs to match current instance usage (size or family if convertible),
+          (3) Avoid purchasing RIs for volatile workloads — use Savings Plans instead,
+          (4) Set a RI utilization alert in AWS Budgets.
+        estimated_savings: 100% of unused RI hourly commitment cost.

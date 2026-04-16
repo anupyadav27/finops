@@ -1,0 +1,31 @@
+rules:
+  - rule:
+      name: compute-external-ip-unused
+      description: Detects GCP External (static) IP addresses reserved in a project that are not attached to any Compute Engine instance, forwarding rule, or Cloud NAT gateway. Idle reserved IPs incur charges.
+      cloud: gcp
+      provider: gcp
+      resource: network
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Compute Engine API — address.status
+        tool: Cloud Asset Inventory / gcloud compute addresses list
+        reference: https://cloud.google.com/compute/docs/ip-addresses/reserve-static-external-ip-address
+      condition:
+        resource_type: compute.googleapis.com/Address
+        check: address.status is RESERVED (not IN_USE) AND address.addressType is EXTERNAL
+        parameters:
+          min_idle_days: 7
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag static external IP addresses reserved but not attached to any resource for 7+ days.
+          GCP charges $0.01/hour (~$7.30/month) for each unused reserved static external IP.
+          Recommended actions:
+          (1) Release unused IPs: gcloud compute addresses delete ADDRESS_NAME --region=REGION,
+          (2) Use ephemeral IPs instead of static where persistence across reboots is not needed,
+          (3) Route external traffic through Cloud Load Balancing with a single IP rather than
+              per-instance static IPs,
+          (4) Review with the owning team before releasing to avoid disrupting planned use.
+        estimated_savings: ~$7.30/month per idle static external IP.

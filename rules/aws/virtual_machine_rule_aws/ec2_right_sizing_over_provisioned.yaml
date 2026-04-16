@@ -1,0 +1,32 @@
+rules:
+  - rule:
+      name: ec2-right-sizing-over-provisioned
+      description: Detects EC2 instances flagged by AWS Compute Optimizer as OVER_PROVISIONED, meaning the instance can be downsized to a smaller type without degrading application performance.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: right_sizing
+      source:
+        type: AWS Compute Optimizer Recommendation
+        recommendation_finding: OVER_PROVISIONED
+        tool: AWS Compute Optimizer
+        reference: https://docs.aws.amazon.com/compute-optimizer/latest/ug/view-ec2-recommendations.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Compute Optimizer finding is OVER_PROVISIONED AND at least one recommended option exists with lower cost
+        parameters:
+          finding_type: OVER_PROVISIONED
+          min_savings_percent: 10
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag instances marked OVER_PROVISIONED by AWS Compute Optimizer.
+          Compute Optimizer analyzes 14 days of CloudWatch metrics (CPU, memory via CW agent,
+          network, disk I/O) to identify the optimal instance type.
+          Recommended actions:
+          (1) Review the recommended instance types in AWS Compute Optimizer console,
+          (2) Test the recommended type in a non-production environment,
+          (3) Use EC2 Instance type change (stop, change, start) or launch template update.
+        estimated_savings: 20-50% of instance cost depending on degree of over-provisioning.

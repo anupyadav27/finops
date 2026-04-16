@@ -1,0 +1,30 @@
+rules:
+  - rule:
+      name: ec2-stale-ebs-snapshot
+      description: Detects EBS snapshots older than the retention threshold that are not associated with an AMI or an active AWS Backup policy. Stale snapshots accumulate S3-backed storage costs indefinitely.
+      cloud: aws
+      provider: aws
+      resource: disk_snapshot
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS API — describe-snapshots filtered by OwnerId
+        tool: AWS Trusted Advisor / AWS Backup / custom Lambda
+        reference: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ebs-deleting-snapshot.html
+      condition:
+        resource_type: AWS::EC2::Snapshot
+        check: Snapshot StartTime older than retention threshold AND not referenced by any AMI AND not managed by AWS Backup
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag EBS snapshots older than 90 days that are not linked to an AMI or Backup plan.
+          Manual snapshots are retained indefinitely unless explicitly deleted and
+          are charged at $0.05/GB/month.
+          Recommended actions:
+          (1) Use AWS Backup or Data Lifecycle Manager (DLM) to enforce automated snapshot retention policies,
+          (2) Delete manually created snapshots that have exceeded the retention window,
+          (3) Tag snapshots with creation context and expiry date to simplify lifecycle management.
+        estimated_savings: $0.05/GB/month per deleted snapshot.

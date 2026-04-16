@@ -1,0 +1,45 @@
+rules:
+  - rule:
+      name: compute-instance-missing-required-labels
+      description: Detects Compute Engine instances missing mandatory cost allocation labels. GCP uses labels to attribute costs in Billing reports and Budget alerts. Missing labels make cost attribution to teams or products impossible.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: cost_visibility
+      source:
+        type: GCP Cloud Asset Inventory — label check
+        tool: Cloud Asset Inventory / Organization Policy / BigQuery Billing Export
+        reference: https://cloud.google.com/resource-manager/docs/creating-managing-labels
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: Instance labels do not include all required label keys
+        parameters:
+          required_labels:
+            - cost-center
+            - owner
+            - environment
+            - team
+            - project
+            - application
+        evaluate:
+          - field: tags
+            op: missing_required_keys
+            param: required_labels
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Compute Engine instances missing mandatory cost allocation labels.
+          GCP labels are the primary mechanism for cost attribution in:
+            - Cloud Billing reports and BigQuery billing export,
+            - Budget alert scoping,
+            - GCP Recommender team-level insights.
+          Recommended actions:
+          (1) Apply labels immediately: gcloud compute instances add-labels INSTANCE_NAME
+              --labels=cost-center=eng,environment=prod,team=platform,
+          (2) Use Organization Policy constraints/compute.restrictCloudArmor or custom constraints
+              to enforce label presence on resource creation,
+          (3) Export billing data to BigQuery and analyze label coverage with SQL queries,
+          (4) Use Terraform's default_labels provider feature to apply labels uniformly.
+        estimated_savings: Indirect — enables accurate cost showback, chargeback, and accountability.

@@ -1,0 +1,46 @@
+rules:
+  - rule:
+      name: disk-missing-cost-allocation-tags
+      description: >
+        Detects Azure Managed Disks missing mandatory cost allocation tags. In environments
+        with many VMs, disk costs (OS and data disks) can represent 20-40% of total compute
+        spend. Without tags on disks, it is impossible to attribute disk costs to teams,
+        applications, or cost centers in Azure Cost Management.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: cost_visibility
+      source:
+        type: Azure Policy Built-in / Azure Resource Graph
+        tool: Azure Policy / Azure Cost Management + Billing / Azure Resource Graph
+        reference: https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/cost-mgt-best-practices#tag-resources-for-better-cost-management
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: Disk resource is missing one or more required tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Application
+        evaluate:
+          - field: tags
+            op: missing_required_keys
+            param: required_tags
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Azure Managed Disks missing mandatory cost allocation tags.
+          Disks are often auto-created by Azure (e.g., OS disks from VM deployment)
+          without inheriting VM tags, creating cost attribution gaps.
+          Recommended actions:
+          (1) Use Azure Policy with Audit or Deny effect to require tags on disk resources
+              (policy: Require a tag on resources),
+          (2) Use Azure Tag inheritance to propagate subscription/resource group tags to disks,
+          (3) Use Azure Automation or Resource Group tagging to retroactively tag disks,
+          (4) In IaC (Terraform/Bicep): always include tags in disk resource definitions,
+          (5) Enable Azure Cost Management tag coverage reports to track tagging progress.
+        estimated_savings: Indirect — enables accurate disk cost attribution and chargeback.

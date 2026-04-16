@@ -1,0 +1,41 @@
+rules:
+  - rule:
+      name: compute-instance-stopped-long-term
+      description: Detects Compute Engine instances in a TERMINATED (stopped) state for more than 30 days. Stopped instances do not incur compute charges but continue to bill for attached persistent disks and reserved external IPs.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Cloud Asset Inventory + Cloud Monitoring
+        tool: Cloud Asset Inventory / GCP Recommender
+        reference: https://cloud.google.com/compute/docs/instances/instance-life-cycle
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: status is TERMINATED AND lastStartTimestamp older than threshold
+        parameters:
+          stopped_days_threshold: 30
+        evaluate:
+          - field: metadata.status
+            op: in_list
+            values:
+              - STOPPED
+              - TERMINATED
+          - field: metadata.stopped_days
+            op: gt
+            param: stopped_days_threshold
+            on_null: pass
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine instances stopped (TERMINATED) for more than 30 days.
+          While compute billing pauses, attached persistent disks and reserved static external IPs
+          continue to incur charges.
+          Recommended actions:
+          (1) Create a final disk snapshot and delete the instance and disks if no longer needed,
+          (2) Tag the instance with a planned restart date if intentionally stopped,
+          (3) Automate detection and notification using a Cloud Function triggered by Cloud Scheduler,
+          (4) Use instance labels (finops-status=pending-deletion) to track cleanup status.
+        estimated_savings: Persistent disk (~$0.04/GB/month SSD) + external IP ($0.01/hour when idle).

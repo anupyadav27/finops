@@ -1,0 +1,47 @@
+rules:
+  - rule:
+      name: s3-versioning-without-noncurrent-expiry
+      description: >
+        Detects S3 buckets with versioning enabled but no lifecycle rule to expire noncurrent
+        object versions. Versioned buckets accumulate old versions indefinitely, which can
+        multiply storage costs by 2-10x compared to a single-version bucket, especially
+        for write-heavy workloads.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: waste_elimination
+      source:
+        type: S3 API — GetBucketVersioning + GetBucketLifecycleConfiguration
+        tool: S3 Storage Lens / AWS Cost Explorer / Custom Lambda
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html#lifecycle-config-conceptual-ex6
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          Bucket versioning status is Enabled AND no lifecycle rule with
+          NoncurrentVersionExpiration action exists
+        parameters:
+          recommended_noncurrent_retention_days: 30
+        evaluate:
+          - field: metadata.versioning
+            op: in_list
+            values:
+              - Enabled
+              - Suspended
+          - field: metadata.lifecycle_policy
+            op: is_false
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag versioned S3 buckets without noncurrent version expiry lifecycle rules.
+          Every PUT/DELETE on a versioned object creates a new version that retains
+          the old copy indefinitely. This can 2-10x storage costs on write-heavy buckets.
+          Recommended actions:
+          (1) Add a NoncurrentVersionExpiration lifecycle rule (e.g., expire after 30 days),
+          (2) Add a NoncurrentVersionTransition rule to move older versions to cheaper tiers
+              (S3-IA after 7 days, Glacier after 30 days) before expiry,
+          (3) Add an ExpiredObjectDeleteMarker rule to clean up delete markers,
+          (4) Use S3 Storage Lens to identify buckets with high noncurrent version size,
+          (5) Use S3 Batch Operations to delete existing excess noncurrent versions.
+        estimated_savings: 30-90% reduction on versioned bucket storage costs depending on write frequency.

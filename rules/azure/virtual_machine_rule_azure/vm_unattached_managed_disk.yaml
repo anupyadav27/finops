@@ -1,0 +1,34 @@
+rules:
+  - rule:
+      name: vm-unattached-managed-disk
+      description: Detects Azure Managed Disks in a state with no associated Virtual Machine (Unattached). Unattached disks continue to be billed at the full disk tier rate.
+      cloud: azure
+      provider: azure
+      resource: disk
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — disk properties.diskState
+        tool: Azure Resource Graph / Azure Advisor / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/find-unattached-disks
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: properties.diskState is Unattached AND timeCreated older than threshold
+        parameters:
+          min_age_days: 7
+        evaluate:
+          - field: metadata.attached
+            op: is_false
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Azure Managed Disks in Unattached state for more than 7 days.
+          Unattached disks incur full storage billing with no compute benefit.
+          Premium SSD P20 (512 GB): ~$73.73/month. Standard SSD E20 (512 GB): ~$38.40/month.
+          Recommended actions:
+          (1) Identify the VM the disk was last attached to from disk creation/detach activity logs,
+          (2) Create a snapshot for data recovery, then delete the disk,
+          (3) Use an Azure Policy with Deny effect or Azure Automation to tag disks with a cleanup date,
+          (4) Run Azure Resource Graph query to bulk identify all unattached disks in a subscription.
+        estimated_savings: Full disk tier cost per month (up to $73.73/month per Premium SSD 512GB).

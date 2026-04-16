@@ -1,0 +1,40 @@
+rules:
+  - rule:
+      name: s3-replication-cross-region-cost-review
+      description: >
+        Detects S3 buckets with Cross-Region Replication (CRR) enabled. CRR incurs per-GB
+        replication data transfer charges in addition to storing a full copy of the data
+        in the destination region. Replication costs should be reviewed to ensure the
+        business justification (disaster recovery, compliance) outweighs the ongoing cost.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: S3 API — GetBucketReplication
+        tool: AWS Cost Explorer / S3 Storage Lens
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/replication.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: Bucket has ReplicationConfiguration with destination in a different AWS region
+        parameters:
+          flag_crr_enabled: true
+          min_bucket_size_gb: 10
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag S3 buckets with Cross-Region Replication (CRR) enabled.
+          CRR costs:
+            - Data transfer per GB replicated: $0.02/GB (e.g., us-east-1 → eu-west-1)
+            - Storage in destination region: full S3 storage rate for the target storage class
+            - S3 Replication Time Control (STC) adds additional per-GB cost if enabled
+          Recommended actions:
+          (1) Confirm CRR is justified by DR requirements, compliance mandates, or latency needs,
+          (2) Apply lifecycle rules on the destination bucket to tier replicated objects to
+              S3-IA or Glacier rather than keeping them in Standard,
+          (3) Use Same-Region Replication (SRR) instead of CRR where cross-region DR is not required,
+          (4) Use S3 Replication filters to replicate only critical prefixes/tags rather than the entire bucket,
+          (5) Review and disable CRR on dev/test buckets where replication has no DR value.
+        estimated_savings: $0.02/GB in transfer costs plus 46-83% on destination storage via tiering.

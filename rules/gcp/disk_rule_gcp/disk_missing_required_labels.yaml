@@ -1,0 +1,47 @@
+rules:
+  - rule:
+      name: disk-missing-required-labels
+      description: >
+        Detects Compute Engine persistent disks missing mandatory cost allocation labels.
+        GCP uses labels as the primary mechanism for cost attribution in Cloud Billing reports
+        and Budget alert scoping. Unlabeled disks appear as unallocated spend in BigQuery
+        billing export, preventing team-level and application-level cost attribution.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: cost_visibility
+      source:
+        type: Cloud Asset Inventory — disk label check
+        tool: Cloud Asset Inventory / Organization Policy / BigQuery Billing Export
+        reference: https://cloud.google.com/resource-manager/docs/creating-managing-labels
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: Disk labels do not include all required label keys
+        parameters:
+          required_labels:
+            - cost-center
+            - owner
+            - environment
+            - team
+            - application
+        evaluate:
+          - field: tags
+            op: missing_required_keys
+            param: required_labels
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine disks missing mandatory cost allocation labels.
+          GCP disks created automatically by GKE node pools, managed instance groups,
+          or VM deployments often inherit no labels — creating billing attribution gaps.
+          Recommended actions:
+          (1) Apply labels to existing disks:
+              gcloud compute disks add-labels DISK_NAME --zone=ZONE
+              --labels=cost-center=eng,environment=prod,team=data,
+          (2) Use Organization Policy custom constraints to require labels on disk creation,
+          (3) In Terraform: always include labels block in google_compute_disk resources,
+          (4) Use the Provider-level default_labels in Terraform GCP provider to apply labels universally,
+          (5) Query unlabeled disks via Cloud Asset Inventory for bulk remediation.
+        estimated_savings: Indirect — enables accurate cost attribution and chargeback for disk spend.

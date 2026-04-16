@@ -1,0 +1,39 @@
+rules:
+  - rule:
+      name: disk-stale-snapshot
+      description: >
+        Detects Azure Managed Disk snapshots older than the retention threshold that are not
+        part of an active Azure Backup vault, Recovery Services policy, or tagged for
+        intentional long-term retention. Manual snapshots accumulate storage costs indefinitely
+        without automated cleanup.
+      provider: azure
+      cloud: azure
+      resource: disk_snapshot
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Graph — snapshot timeCreated property
+        tool: Azure Resource Graph / Azure Backup / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/snapshot-copy-managed-disk
+      condition:
+        resource_type: Microsoft.Compute/snapshots
+        check: timeCreated older than retention threshold AND not linked to Azure Backup vault
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag disk snapshots older than 90 days not managed by Azure Backup.
+          Azure Snapshot pricing (LRS): ~$0.06/GB/month (only changed data is charged
+          after the first snapshot, but cumulative deltas grow over time).
+          Recommended actions:
+          (1) Enable Azure Backup (snapshot operational backup) for critical VMs to
+              manage lifecycle automatically with a defined retention policy,
+          (2) Query all old snapshots via Azure Resource Graph:
+              Resources | where type == "microsoft.compute/snapshots"
+              | where properties.timeCreated < ago(90d),
+          (3) Delete snapshots that fall outside the retention window and have no backup policy,
+          (4) Tag all manual snapshots with a snapshotReason and expiryDate label,
+          (5) Add an Azure Policy to deny snapshot creation without required tags.
+        estimated_savings: ~$0.06/GB/month per deleted snapshot (LRS); higher for GRS snapshots.

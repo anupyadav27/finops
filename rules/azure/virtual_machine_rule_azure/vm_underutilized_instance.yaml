@@ -1,0 +1,43 @@
+rules:
+  - rule:
+      name: vm-underutilized-instance
+      description: Detects Azure VMs with consistently low CPU utilization (default threshold 5% average over 14 days). Underutilized VMs are the primary source of compute waste in Azure environments.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Monitor Metric + Azure Advisor
+        metric: Percentage CPU
+        tool: Azure Advisor Cost Recommendations / Azure Monitor
+        reference: https://learn.microsoft.com/en-us/azure/advisor/advisor-cost-recommendations
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: Average Percentage CPU < 5% over last 14 days AND powerState is VM running
+        parameters:
+          cpu_threshold_percent: 5
+          evaluation_period_days: 14
+          power_states:
+            - VM running
+        evaluate:
+          - field: metadata.power_state
+            op: eq
+            value: running
+          - field: metadata.cpu_utilization
+            op: lt
+            param: cpu_threshold_percent
+            on_null: skip
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag running Azure VMs with average CPU below 5% for 14+ days.
+          These VMs are idle or severely underutilized and accumulate full compute billing.
+          Recommended actions:
+          (1) Review Azure Advisor Cost tab for specific right-sizing or shutdown recommendations,
+          (2) Deallocate or delete if the workload is no longer active,
+          (3) Apply auto-shutdown schedules to dev/test VMs using Azure DevTest Labs or
+              Azure Automation runbooks,
+          (4) Right-size to a smaller SKU using the Azure Migrate or resize option in the portal.
+        estimated_savings: Up to 100% of VM cost if deallocated; 40-60% if right-sized.

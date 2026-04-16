@@ -1,0 +1,33 @@
+rules:
+  - rule:
+      name: vm-no-reserved-instance-coverage
+      description: Detects Azure VMs running on pay-as-you-go (PAYG) pricing that are good candidates for Azure Reserved VM Instances (1-year or 3-year). Consistent baseline workloads should be covered by reservations.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: rate_optimization
+      source:
+        type: Azure Advisor / Azure Cost Management RI Recommendations
+        tool: Azure Advisor / Azure Cost Management + Billing
+        reference: https://learn.microsoft.com/en-us/azure/cost-management-billing/reservations/save-compute-costs-reservations
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: VM has been running on PAYG for more than 30 consecutive days with no associated reservation
+        parameters:
+          min_consistent_running_days: 30
+          pricing_model: PayAsYouGo
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag VMs running on PAYG pricing for 30+ days — strong candidates for Reserved Instances.
+          Azure Reserved VM Instances offer:
+            - 1-year commitment: up to 40% discount vs PAYG
+            - 3-year commitment: up to 63% discount vs PAYG
+          Recommended actions:
+          (1) Review Azure Advisor RI purchase recommendations for the specific VM size and region,
+          (2) Purchase instance-size-flexible reservations where possible (applies across sizes in the same family),
+          (3) Use Azure Cost Management RI utilization reports to prevent buying underutilized reservations,
+          (4) Consider Savings Plans for workloads that change instance types/regions frequently.
+        estimated_savings: 40-63% of VM compute cost vs pay-as-you-go.

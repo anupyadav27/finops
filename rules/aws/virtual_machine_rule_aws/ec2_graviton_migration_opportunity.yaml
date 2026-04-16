@@ -1,0 +1,56 @@
+rules:
+  - rule:
+      name: ec2-graviton-migration-opportunity
+      description: Detects x86-based EC2 instances (Intel/AMD) running workloads that are compatible with AWS Graviton (ARM64) processors. Graviton3/4 instances offer up to 20% lower cost than equivalent x86 instances.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: rate_optimization
+      source:
+        type: AWS Compute Optimizer
+        tool: AWS Compute Optimizer (cross-family recommendations)
+        reference: https://aws.amazon.com/ec2/graviton/
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: >
+          Instance architecture is x86_64 AND Compute Optimizer recommends a graviton-based
+          equivalent (e.g., m7g, c7g, r7g, t4g) with equal or better performance
+        parameters:
+          architectures_to_flag:
+            - x86_64
+          graviton_families:
+            - t4g
+            - m6g
+            - m7g
+            - c6g
+            - c7g
+            - r6g
+            - r7g
+        evaluate:
+          - field: metadata.instance_type
+            op: family_not_in
+            values:
+              - a1
+              - t4g
+              - c6g
+              - c7g
+              - m6g
+              - m7g
+              - r6g
+              - r7g
+              - x2gd
+            on_null: pass
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag x86 instances where an equivalent Graviton instance is available at lower cost.
+          AWS Graviton3/4 instances offer the same or better price-performance as x86 equivalents
+          with up to 20% lower cost and 60% less energy.
+          Recommended actions:
+          (1) Validate application compatibility with ARM64 (most Linux workloads, containers, and
+              Java/Python/Go/Node.js runtimes are compatible),
+          (2) Test on a Graviton instance in a non-production environment,
+          (3) Update launch templates or AMIs to use ARM64 architecture.
+        estimated_savings: Up to 20% reduction in instance hourly cost.

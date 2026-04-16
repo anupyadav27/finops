@@ -1,0 +1,40 @@
+rules:
+  - rule:
+      name: compute-instance-low-cud-coverage
+      description: Detects when GCP project or billing account Committed Use Discount (CUD) coverage for Compute Engine falls below the target threshold. Low coverage means excess on-demand spend that could be committed at a discount.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: rate_optimization
+      source:
+        type: Cloud Billing CUD Coverage Report
+        tool: Cloud Billing / Recommender (commitments)
+        reference: https://cloud.google.com/billing/docs/how-to/cud-analysis-resource-based
+      condition:
+        resource_type: billing_account_or_project
+        check: CUD coverage percentage < target threshold for Compute Engine over trailing 30 days
+        parameters:
+          coverage_threshold_percent: 70
+          evaluation_period_days: 30
+          commitment_types:
+            - MEMORY_OPTIMIZED
+            - GENERAL_PURPOSE_N1
+            - GENERAL_PURPOSE_N2
+            - COMPUTE_OPTIMIZED
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag projects with Compute Engine CUD coverage below 70%.
+          GCP Committed Use Discounts offer:
+            - Resource-based CUDs: up to 57% discount for 1-year, 70% for 3-year (vCPU + memory)
+            - Spend-based CUDs: up to 17% for 1-year, 22% for 3-year (any machine type)
+          On-demand is the most expensive pricing tier.
+          Recommended actions:
+          (1) Review GCP Recommender CUD recommendations in the Billing console,
+          (2) Purchase resource-based CUDs for stable, long-running workloads (N2, C3),
+          (3) Purchase spend-based CUDs for workloads with variable machine types,
+          (4) Note: Sustained Use Discounts (SUDs) apply automatically for N1 — do not
+              double-commit with resource CUDs on N1 workloads.
+        estimated_savings: Up to 70% on committed baseline compute workloads.

@@ -1,0 +1,47 @@
+rules:
+  - rule:
+      name: ec2-previous-generation-instance
+      description: Detects EC2 instances running on previous-generation families (t2, m3, m4, c3, c4, r3, r4, i2, d2, etc.). Current-generation equivalents offer better price-performance ratios.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: right_sizing
+      source:
+        type: AWS Compute Optimizer
+        tool: AWS Compute Optimizer / AWS Trusted Advisor
+        reference: https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-types.html#current-gen-instances
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Instance type family is in previous-generation list
+        parameters:
+          previous_generation_families:
+            - t2
+            - m3
+            - m4
+            - c3
+            - c4
+            - r3
+            - r4
+            - i2
+            - d2
+            - hs1
+            - g2
+            - cg1
+        evaluate:
+          - field: metadata.instance_type
+            op: family_in
+            param: previous_generation_families
+            on_null: skip
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag instances running previous-generation instance types.
+          Current-generation equivalents (t3/t4g, m5/m6i/m7i, c5/c6i/c7i, r5/r6i) deliver
+          up to 40% better price-performance with no additional cost.
+          Recommended actions:
+          (1) Use AWS Compute Optimizer to get specific right-sizing recommendations,
+          (2) Migrate to graviton-based instances (t4g, m7g, c7g) for up to 20% additional savings,
+          (3) Schedule migration during the next maintenance window.
+        estimated_savings: 10-40% cost reduction per instance.

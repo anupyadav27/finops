@@ -1,0 +1,40 @@
+rules:
+  - rule:
+      name: ec2-missing-cost-allocation-tags
+      description: Detects EC2 instances missing mandatory cost allocation tags. Without proper tagging, cloud spend cannot be attributed to teams, products, or cost centers, making FinOps showback and chargeback impossible.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: cost_visibility
+      source:
+        type: AWS Config Custom Rule / Tag Policy
+        tool: AWS Tag Editor / AWS Organizations Tag Policies / AWS Config
+        reference: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Instance is missing one or more mandatory cost allocation tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Project
+        evaluate:
+          - field: tags
+            op: missing_required_keys
+            param: required_tags
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag EC2 instances missing mandatory cost allocation tags.
+          Untagged resources make it impossible to allocate costs to business units, teams,
+          or products in cost reports and dashboards.
+          Recommended actions:
+          (1) Enforce tag policies at the AWS Organizations level using Tag Policies,
+          (2) Use AWS Config rule required-tags to auto-detect and alert on missing tags,
+          (3) Implement tag-on-create enforcement using Service Control Policies (SCPs),
+          (4) Use AWS Tag Editor for bulk retroactive tagging.
+        estimated_savings: Indirect — enables accurate showback/chargeback and accountability.

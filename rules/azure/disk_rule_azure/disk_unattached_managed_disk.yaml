@@ -1,0 +1,46 @@
+rules:
+  - rule:
+      name: disk-unattached-managed-disk
+      description: >
+        Detects Azure Managed Disks in Unattached state — not associated with any Virtual
+        Machine NIC, VM attachment, or any resource. Unattached disks continue to bill at
+        the full disk tier rate with no compute benefit. Azure Advisor surfaces these under
+        Cost recommendations as high-impact items.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Advisor Cost Recommendation + Azure Resource Graph
+        recommendation_category: Cost
+        impact: High
+        tool: Azure Advisor / Azure Resource Graph / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/find-unattached-disks
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: properties.diskState is Unattached AND timeCreated older than threshold
+        parameters:
+          min_age_days: 7
+        evaluate:
+          - field: metadata.attached
+            op: is_false
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Azure Managed Disks in Unattached state for more than 7 days.
+          Azure Managed Disk monthly costs:
+            - Standard HDD E10 (128 GB):   ~$5.28/month
+            - Standard SSD E20 (512 GB):   ~$38.40/month
+            - Premium SSD P20 (512 GB):    ~$73.73/month
+            - Ultra Disk (1 TB, 2000 IOPS): ~$85.40/month
+          Recommended actions:
+          (1) Query all unattached disks via Azure Resource Graph:
+              Resources | where type == "microsoft.compute/disks"
+              | where properties.diskState == "Unattached",
+          (2) Review activity logs to identify the last attached VM and owning team,
+          (3) Create a snapshot of the disk as a safety backup, then delete the disk,
+          (4) Deploy Azure Policy with Deny effect or a Tag policy to mark disks
+              for cleanup review when they become unattached.
+        estimated_savings: Full disk tier monthly cost per unattached disk (up to $73.73+/month per Premium SSD 512 GB).

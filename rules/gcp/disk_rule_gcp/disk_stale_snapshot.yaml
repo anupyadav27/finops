@@ -1,0 +1,43 @@
+rules:
+  - rule:
+      name: disk-stale-snapshot
+      description: >
+        Detects Compute Engine disk snapshots older than the retention threshold that are not
+        part of any snapshot schedule or Cloud Backup policy. Manual GCP snapshots are retained
+        indefinitely unless explicitly deleted. Over time, stale snapshots can accumulate
+        substantial cloud storage costs.
+      provider: gcp
+      cloud: gcp
+      resource: disk_snapshot
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Compute Engine API — snapshot.creationTimestamp
+        tool: Cloud Asset Inventory / gcloud compute snapshots list
+        reference: https://cloud.google.com/compute/docs/disks/scheduled-snapshots
+      condition:
+        resource_type: compute.googleapis.com/Snapshot
+        check: snapshot.creationTimestamp older than retention threshold AND not part of a snapshot schedule policy
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag Compute Engine snapshots older than 90 days not managed by a snapshot schedule.
+          GCP snapshot storage pricing:
+            - Multi-region: ~$0.026/GB/month
+            - Regional:     ~$0.020/GB/month
+          Note: Only changed blocks are stored (incremental), but cumulative delta size
+          grows over time for frequently modified disks.
+          Recommended actions:
+          (1) Attach automated snapshot schedules to all disks:
+              gcloud compute resource-policies create snapshot-schedule POLICY_NAME
+              --max-retention-days=90 --start-time=04:00 --daily-schedule,
+          (2) Delete stale manual snapshots:
+              gcloud compute snapshots delete SNAPSHOT_NAME,
+          (3) List all snapshots older than 90 days:
+              gcloud compute snapshots list --filter="creationTimestamp<'YYYY-MM-DD'",
+          (4) Label snapshots with reason and expiryDate for lifecycle tracking,
+          (5) Use Cloud Functions to enforce retention on manual snapshots automatically.
+        estimated_savings: ~$0.020-$0.026/GB/month per deleted snapshot.

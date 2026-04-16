@@ -1,0 +1,42 @@
+rules:
+  - rule:
+      name: ec2-oversized-ebs-volume
+      description: Detects EBS volumes with consistently low read/write throughput and IOPS relative to their provisioned capacity. Over-provisioned volumes waste spend on unused storage capacity.
+      cloud: aws
+      provider: aws
+      resource: disk
+      service: ec2
+      finops_category: right_sizing
+      source:
+        type: CloudWatch Metrics
+        metrics:
+          - VolumeReadOps
+          - VolumeWriteOps
+          - VolumeReadBytes
+          - VolumeWriteBytes
+        tool: AWS Compute Optimizer (EBS volume recommendations)
+        reference: https://docs.aws.amazon.com/compute-optimizer/latest/ug/view-ebs-recommendations.html
+      condition:
+        resource_type: AWS::EC2::Volume
+        check: Volume size > threshold AND average IOPS/throughput utilization < 20% over 14 days
+        parameters:
+          min_volume_size_gb: 100
+          iops_utilization_threshold_percent: 20
+          evaluation_period_days: 14
+        evaluate:
+          - field: metadata.size_gb
+            op: gt
+            param: min_volume_size_gb
+            on_null: pass
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag EBS volumes significantly larger than their actual usage patterns.
+          Over-provisioned volumes — especially io1/io2 PIOPS volumes — are expensive.
+          Recommended actions:
+          (1) Review Compute Optimizer EBS recommendations for right-sized alternatives,
+          (2) Migrate from io1/io2 to gp3 where PIOPS are not needed (gp3 is 20% cheaper than gp2),
+          (3) Resize volumes (note: EBS volumes can only be increased in size, not shrunk — plan carefully),
+          (4) For io1/io2, reduce provisioned IOPS if utilization is consistently low.
+        estimated_savings: 20-60% on EBS costs depending on volume type and size delta.

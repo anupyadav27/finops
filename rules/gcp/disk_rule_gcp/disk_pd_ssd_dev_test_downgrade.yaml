@@ -1,0 +1,58 @@
+rules:
+  - rule:
+      name: disk-pd-ssd-dev-test-downgrade
+      description: >
+        Detects Compute Engine PD-SSD disks attached to instances labeled as non-production
+        (dev, test, staging, sandbox, qa). Non-production workloads rarely require PD-SSD
+        latency and IOPS guarantees and can run effectively on PD-Balanced or PD-Standard,
+        with significant cost savings and no meaningful performance impact.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: Label-based policy + Compute Engine API disk type check
+        tool: Cloud Asset Inventory / Cloud Billing
+        reference: https://cloud.google.com/compute/docs/disks
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.type is pd-ssd AND attached instance has environment label in non-prod list
+        parameters:
+          non_prod_environment_labels:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+          flagged_disk_type: pd-ssd
+          recommended_disk_type: pd-balanced
+        evaluate:
+          - field: tags
+            op: env_tag_in
+            param: non_prod_environment_labels
+            tag_keys:
+              - environment
+              - env
+          - field: metadata.disk_type
+            op: contains_any
+            values:
+              - ssd
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag PD-SSD disks on non-production instances.
+          Cost comparison (per 100 GB/month):
+            - PD SSD:      ~$17.00/month
+            - PD Balanced: ~$10.00/month  (41% cheaper, adequate for dev/test)
+            - PD Standard: ~$4.00/month   (76% cheaper, suitable for non-I/O-sensitive workloads)
+          Recommended actions:
+          (1) Stop the non-prod instance,
+          (2) Create a snapshot of the PD-SSD disk,
+          (3) Create a new PD-Balanced disk from the snapshot:
+              gcloud compute disks create NEW_DISK_NAME --source-snapshot=SNAPSHOT_NAME
+              --type=pd-balanced --zone=ZONE --size=SIZE,
+          (4) Detach old disk, attach new disk, verify the instance works, delete old disk,
+          (5) Update IaC templates: set default disk type to pd-balanced for non-prod environments.
+        estimated_savings: 41-76% per disk — ~$7/month per 100 GB downgraded from PD-SSD to PD-Balanced.

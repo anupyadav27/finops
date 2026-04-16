@@ -1,0 +1,32 @@
+rules:
+  - rule:
+      name: ec2-unattached-elastic-ip
+      description: Detects Elastic IP addresses allocated to the account but not associated with a running EC2 instance or in-use ENI. AWS charges an hourly fee for idle EIPs.
+      cloud: aws
+      provider: aws
+      resource: network
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS Config Managed Rule
+        identifier: EIP_ATTACHED
+        tool: AWS Trusted Advisor / AWS Config
+        reference: https://docs.aws.amazon.com/config/latest/developerguide/eip-attached.html
+      condition:
+        resource_type: AWS::EC2::EIP
+        check: associationId is null (EIP not associated with any instance or ENI)
+        evaluate:
+          - field: metadata.associated
+            op: is_false
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag Elastic IP addresses not associated with any running resource.
+          AWS charges ~$0.005/hour (~$3.65/month) per unattached EIP, and additional charges
+          apply for EIPs attached to stopped instances.
+          Recommended actions:
+          (1) Release unneeded EIPs immediately from the EC2 console or CLI,
+          (2) Use AWS Cost Anomaly Detection to alert when idle EIP count increases,
+          (3) Prefer DNS-based routing over EIPs where possible.
+        estimated_savings: ~$3.65/month per unattached EIP.

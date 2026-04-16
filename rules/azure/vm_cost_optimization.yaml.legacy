@@ -1,0 +1,437 @@
+# Azure Virtual Machine FinOps Cost Optimization Rules
+# Domain: FinOps — Cloud Cost Optimization
+# Scope: Azure Virtual Machines and associated compute resources
+# Category Coverage:
+#   - Waste Elimination        (idle, deallocated, orphaned resources)
+#   - Right-Sizing             (over-provisioned VMs and disks)
+#   - Rate Optimization        (Reserved Instances, Azure Hybrid Benefit, Spot)
+#   - Cost Visibility          (tagging, cost allocation)
+#   - Previous-Gen Migration   (old VM sizes and series)
+#   - Disk & Network Waste     (unattached disks, unused public IPs, stale snapshots)
+# Action: All rules use type: notify (report + alert). Remediation is manual or automated via Azure Automation / Policy.
+
+rules:
+
+  - rule:
+      name: vm-underutilized-instance
+      description: Detects Azure VMs with consistently low CPU utilization (default threshold 5% average over 14 days). Underutilized VMs are the primary source of compute waste in Azure environments.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Monitor Metric + Azure Advisor
+        metric: Percentage CPU
+        tool: Azure Advisor Cost Recommendations / Azure Monitor
+        reference: https://learn.microsoft.com/en-us/azure/advisor/advisor-cost-recommendations
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: Average Percentage CPU < 5% over last 14 days AND powerState is VM running
+        parameters:
+          cpu_threshold_percent: 5
+          evaluation_period_days: 14
+          power_states:
+            - VM running
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag running Azure VMs with average CPU below 5% for 14+ days.
+          These VMs are idle or severely underutilized and accumulate full compute billing.
+          Recommended actions:
+          (1) Review Azure Advisor Cost tab for specific right-sizing or shutdown recommendations,
+          (2) Deallocate or delete if the workload is no longer active,
+          (3) Apply auto-shutdown schedules to dev/test VMs using Azure DevTest Labs or
+              Azure Automation runbooks,
+          (4) Right-size to a smaller SKU using the Azure Migrate or resize option in the portal.
+        estimated_savings: Up to 100% of VM cost if deallocated; 40-60% if right-sized.
+
+  - rule:
+      name: vm-deallocated-long-term
+      description: Detects Azure VMs that have been in the deallocated (stopped/deallocated) state for more than 30 days. Deallocated VMs do not incur compute charges but still bill for attached managed disks and public IPs.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Graph + Azure Monitor Activity Log
+        tool: Azure Resource Graph / Azure Policy / Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/states-billing
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: powerState is VM deallocated AND last start/stop activity older than threshold
+        parameters:
+          deallocated_days_threshold: 30
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Azure VMs deallocated for more than 30 days.
+          Managed disks (OS and data), reserved Public IPs, and any
+          Elastic IP equivalents continue to incur charges even when the VM is off.
+          Recommended actions:
+          (1) Create a disk snapshot and delete the VM + disks if no longer needed,
+          (2) Tag the VM with a planned restart date if intentionally paused,
+          (3) Use Azure DevTest Labs auto-shutdown policies for non-production VMs,
+          (4) Review with the owning team before deletion to prevent accidental data loss.
+        estimated_savings: Managed disk (~$19.71/month per 128GB P10) + public IP (~$3.65/month).
+
+  - rule:
+      name: vm-previous-generation-size
+      description: Detects Azure VMs using previous-generation VM series (Basic A-series, Standard A-series, D v1, DS v1, Dv2, DSv2, etc.) that offer inferior price-performance compared to current-generation equivalents.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Resource Manager — VM size property
+        tool: Azure Advisor / Azure Migrate
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/vm-naming-conventions
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: VM size (hardwareProfile.vmSize) belongs to a previous-generation series
+        parameters:
+          previous_generation_series:
+            - Basic_A
+            - Standard_A
+            - Standard_D_v1
+            - Standard_DS_v1
+            - Standard_D_v2
+            - Standard_DS_v2
+            - Standard_G
+            - Standard_GS
+            - Standard_H
+            - Standard_NC_v1
+            - Standard_NV_v1
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag VMs using previous-generation sizes that are now obsolete.
+          Current-generation equivalents (Dv5, Dsv5, Ev5, Esv5, Fsv2, Lsv3) offer
+          better CPU performance, memory bandwidth, and networking at the same or
+          lower price.
+          Recommended actions:
+          (1) Use Azure Migrate to assess compatibility and map to current-gen sizes,
+          (2) For general purpose workloads: migrate from Dv2 → Dv5 or Dsv5,
+          (3) For memory-optimized: migrate from Gv1 → Ev5 or Esv5,
+          (4) Schedule migration during the next maintenance window with a VM resize.
+        estimated_savings: 10-30% cost reduction per VM after migration.
+
+  - rule:
+      name: vm-right-sizing-over-provisioned
+      description: Detects Azure VMs recommended for right-sizing by Azure Advisor because they are consistently over-provisioned relative to actual CPU and memory usage.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: right_sizing
+      source:
+        type: Azure Advisor Cost Recommendation
+        recommendation_category: Cost
+        impact: High
+        tool: Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/advisor/advisor-cost-recommendations#reduce-costs-by-resizing-or-shutting-down-underutilized-virtual-machine-instances
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: Azure Advisor has an active Cost recommendation to resize the VM to a smaller SKU
+        parameters:
+          min_savings_percent: 10
+          recommendation_impact:
+            - High
+            - Medium
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag VMs with active Azure Advisor right-sizing recommendations.
+          Advisor evaluates 14 days of CPU and memory metrics and recommends
+          a cheaper SKU that meets the workload's actual resource requirements.
+          Recommended actions:
+          (1) Review the specific recommendation in the Azure Advisor Cost tab,
+          (2) Test the resize on a staging/clone VM first,
+          (3) Resize using Azure Portal (VM must be stopped), CLI: az vm resize, or ARM template update,
+          (4) Update any IaC (Terraform/Bicep) to reflect the new VM size to prevent drift.
+        estimated_savings: 20-50% of VM compute cost depending on over-provisioning degree.
+
+  - rule:
+      name: vm-missing-cost-allocation-tags
+      description: Detects Azure VMs missing mandatory cost allocation tags. Without tags, cost reports cannot be broken down by team, product, environment, or cost center, blocking showback and chargeback processes.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: cost_visibility
+      source:
+        type: Azure Policy Built-in / Azure Resource Graph
+        tool: Azure Policy / Azure Cost Management
+        reference: https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/cost-mgt-best-practices#tag-resources-for-better-cost-management
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: VM resource is missing one or more required tags
+        parameters:
+          required_tags:
+            - CostCenter
+            - Owner
+            - Environment
+            - Team
+            - Project
+            - Application
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Azure VMs missing mandatory cost allocation tags.
+          Azure Cost Management + Billing uses tags to group and allocate spend.
+          Without tagging, costs appear as unallocated in reports and dashboards.
+          Recommended actions:
+          (1) Assign built-in Azure Policy (Require a tag on resources) for mandatory tags,
+          (2) Use Azure Policy with Deny effect to prevent deployment of untagged VMs,
+          (3) Use Azure Tag inheritance to propagate tags from subscriptions and resource groups,
+          (4) Use Azure Automation or Tag Editor for bulk retroactive tagging.
+        estimated_savings: Indirect — enables accountability, showback, and chargeback.
+
+  - rule:
+      name: vm-no-reserved-instance-coverage
+      description: Detects Azure VMs running on pay-as-you-go (PAYG) pricing that are good candidates for Azure Reserved VM Instances (1-year or 3-year). Consistent baseline workloads should be covered by reservations.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: rate_optimization
+      source:
+        type: Azure Advisor / Azure Cost Management RI Recommendations
+        tool: Azure Advisor / Azure Cost Management + Billing
+        reference: https://learn.microsoft.com/en-us/azure/cost-management-billing/reservations/save-compute-costs-reservations
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: VM has been running on PAYG for more than 30 consecutive days with no associated reservation
+        parameters:
+          min_consistent_running_days: 30
+          pricing_model: PayAsYouGo
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag VMs running on PAYG pricing for 30+ days — strong candidates for Reserved Instances.
+          Azure Reserved VM Instances offer:
+            - 1-year commitment: up to 40% discount vs PAYG
+            - 3-year commitment: up to 63% discount vs PAYG
+          Recommended actions:
+          (1) Review Azure Advisor RI purchase recommendations for the specific VM size and region,
+          (2) Purchase instance-size-flexible reservations where possible (applies across sizes in the same family),
+          (3) Use Azure Cost Management RI utilization reports to prevent buying underutilized reservations,
+          (4) Consider Savings Plans for workloads that change instance types/regions frequently.
+        estimated_savings: 40-63% of VM compute cost vs pay-as-you-go.
+
+  - rule:
+      name: vm-hybrid-benefit-not-applied
+      description: Detects Windows Server or SQL Server Azure VMs that are not leveraging Azure Hybrid Benefit (AHUB). AHUB allows customers with active Software Assurance to use on-premises licenses in Azure at no additional cost.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: rate_optimization
+      source:
+        type: Azure Resource Manager — licenseType property
+        tool: Azure Advisor / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/windows/hybrid-use-benefit-licensing
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: >
+          VM OS is Windows_Server OR imageReference.offer contains SQL AND
+          properties.licenseType is NOT Windows_Server or Windows_Client
+        parameters:
+          eligible_os_types:
+            - Windows_Server
+          eligible_license_type: Windows_Server
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Windows Server VMs not using Azure Hybrid Benefit.
+          AHUB removes the Windows Server license cost from the VM bill, providing
+          savings of up to 40% on Windows VMs compared to the default PAYG Windows pricing.
+          For organizations with active Software Assurance, this is a free optimization.
+          Recommended actions:
+          (1) Verify the organization has active Windows Server Software Assurance or
+              active Windows Server subscription licenses,
+          (2) Enable AHUB: set licenseType to Windows_Server via Azure Portal,
+              CLI: az vm update --license-type Windows_Server, or ARM/Bicep template,
+          (3) Use Azure Policy to enforce AHUB on all eligible Windows VMs at scale,
+          (4) Track AHUB coverage in Azure Cost Management to ensure compliance.
+        estimated_savings: Up to 40% on Windows VM compute cost.
+
+  - rule:
+      name: vm-spot-instance-opportunity
+      description: Detects non-production or fault-tolerant Azure VMs running on standard PAYG or reserved pricing that could be migrated to Azure Spot VMs for significant cost reduction.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: rate_optimization
+      source:
+        type: Tag-based policy + VM priority property
+        tool: Azure Portal / ARM Template / Terraform
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/spot-vms
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: >
+          VM Environment tag is dev/test/sandbox/batch AND
+          properties.priority is NOT Spot
+        parameters:
+          eligible_environment_tags:
+            - dev
+            - test
+            - sandbox
+            - batch
+            - ci
+            - qa
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag dev/test/batch VMs not using Azure Spot pricing.
+          Azure Spot VMs use spare Azure capacity and offer up to 90% discount over PAYG.
+          Spot VMs can be evicted with 30-second notice when Azure needs the capacity back.
+          Recommended actions:
+          (1) Evaluate workload tolerance for interruption (CI/CD jobs, batch processing,
+              dev environments, and stateless APIs are ideal candidates),
+          (2) Configure Spot VMs with an eviction policy of Deallocate (not Delete) to preserve disks,
+          (3) Implement retry/resume logic in workloads to handle eviction gracefully,
+          (4) Use Azure VMSS with Spot priority for scalable batch or dev fleets.
+        estimated_savings: Up to 90% compared to PAYG for eligible workloads.
+
+  - rule:
+      name: vm-unattached-managed-disk
+      description: Detects Azure Managed Disks in a state with no associated Virtual Machine (Unattached). Unattached disks continue to be billed at the full disk tier rate.
+      cloud: azure
+      provider: azure
+      resource: disk
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — disk properties.diskState
+        tool: Azure Resource Graph / Azure Advisor / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/find-unattached-disks
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: properties.diskState is Unattached AND timeCreated older than threshold
+        parameters:
+          min_age_days: 7
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Azure Managed Disks in Unattached state for more than 7 days.
+          Unattached disks incur full storage billing with no compute benefit.
+          Premium SSD P20 (512 GB): ~$73.73/month. Standard SSD E20 (512 GB): ~$38.40/month.
+          Recommended actions:
+          (1) Identify the VM the disk was last attached to from disk creation/detach activity logs,
+          (2) Create a snapshot for data recovery, then delete the disk,
+          (3) Use an Azure Policy with Deny effect or Azure Automation to tag disks with a cleanup date,
+          (4) Run Azure Resource Graph query to bulk identify all unattached disks in a subscription.
+        estimated_savings: Full disk tier cost per month (up to $73.73/month per Premium SSD 512GB).
+
+  - rule:
+      name: vm-unattached-public-ip
+      description: Detects Azure Public IP addresses allocated but not associated with any Virtual Machine NIC, Load Balancer, or Application Gateway. Unattached Public IPs incur idle reservation charges.
+      cloud: azure
+      provider: azure
+      resource: network
+      service: networking
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — ipConfiguration property
+        tool: Azure Resource Graph / Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses
+      condition:
+        resource_type: Microsoft.Network/publicIPAddresses
+        check: properties.ipConfiguration is null (not associated with any resource)
+        parameters:
+          min_idle_days: 7
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag Public IP addresses not associated with any Azure resource for more than 7 days.
+          Static Public IPs incur an idle reservation fee even when not attached.
+          Basic/Standard Static Public IP: ~$3.65/month when idle.
+          Recommended actions:
+          (1) Delete unneeded Public IPs from the Azure Portal or CLI: az network public-ip delete,
+          (2) Use dynamic Public IP allocation where static IPs are not required,
+          (3) If needed for future use, tag with a planned assignment date,
+          (4) Use Azure Policy to audit and report idle Public IP resources.
+        estimated_savings: ~$3.65/month per static idle Public IP.
+
+  - rule:
+      name: vm-stale-disk-snapshot
+      description: Detects Azure Managed Disk snapshots older than the retention threshold that are not part of an active Azure Backup vault or recovery services policy. Stale snapshots accumulate unnecessary storage costs.
+      cloud: azure
+      provider: azure
+      resource: disk_snapshot
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — snapshot timeCreated property
+        tool: Azure Resource Graph / Azure Backup
+        reference: https://learn.microsoft.com/en-us/azure/virtual-machines/snapshot-copy-managed-disk
+      condition:
+        resource_type: Microsoft.Compute/snapshots
+        check: timeCreated older than retention threshold AND not linked to Azure Backup vault
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag disk snapshots older than 90 days not managed by Azure Backup.
+          Manual snapshots are retained indefinitely unless explicitly deleted and
+          are charged based on the changed data size (LRS ~$0.06/GB/month).
+          Recommended actions:
+          (1) Enable Azure Backup for VMs to manage snapshot lifecycle automatically,
+          (2) Delete manually created snapshots that have exceeded the retention window,
+          (3) Tag all snapshots with creation reason and expiry date,
+          (4) Use Azure Policy to enforce snapshot retention policies.
+        estimated_savings: ~$0.06/GB/month per deleted snapshot (LRS pricing).
+
+  - rule:
+      name: vm-dev-test-auto-shutdown-missing
+      description: Detects non-production Azure VMs (identified by Environment tag) running 24/7 without an auto-shutdown schedule configured. Non-prod VMs running outside business hours waste significant budget.
+      cloud: azure
+      provider: azure
+      resource: vm
+      service: compute
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — microsoft.devtestlab/schedules resource
+        tool: Azure DevTest Labs / Azure Automation / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/devtest-labs/devtest-lab-auto-shutdown-to-control-costs
+      condition:
+        resource_type: Microsoft.Compute/virtualMachines
+        check: >
+          VM has Environment tag in non-prod list AND
+          no microsoft.devtestlab/schedules/shutdown-computevm-<vmname> resource exists
+        parameters:
+          non_prod_environment_tags:
+            - dev
+            - test
+            - staging
+            - qa
+            - sandbox
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag non-production VMs without an auto-shutdown schedule.
+          Dev/test VMs running 24x7 when only needed ~10 hours/day, 5 days/week,
+          waste ~65% of their compute cost.
+          Recommended actions:
+          (1) Enable auto-shutdown in the Azure Portal (VM → Auto-shutdown blade),
+          (2) Use Azure Policy to deploy auto-shutdown schedules for all non-prod VMs at scale,
+          (3) Use Azure DevTest Labs for dev/test environments with built-in cost controls,
+          (4) Set an Azure Budget alert for non-prod resource groups to detect overruns.
+        estimated_savings: Up to 65% of non-production VM compute cost.

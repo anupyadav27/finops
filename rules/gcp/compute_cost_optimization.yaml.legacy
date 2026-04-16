@@ -1,0 +1,449 @@
+# GCP Compute Engine FinOps Cost Optimization Rules
+# Domain: FinOps — Cloud Cost Optimization
+# Scope: GCP Compute Engine Virtual Machines and associated compute resources
+# Category Coverage:
+#   - Waste Elimination        (idle, stopped, orphaned resources)
+#   - Right-Sizing             (over-provisioned instances and disks)
+#   - Rate Optimization        (Committed Use Discounts, Spot/Preemptible, Sustained Use)
+#   - Cost Visibility          (labels, cost allocation)
+#   - Previous-Gen Migration   (n1 → n2/n4, custom machine type optimization)
+#   - Disk & Network Waste     (unattached disks, unused external IPs, stale snapshots)
+# Action: All rules use type: notify (report + alert). Remediation is manual or automated via GCP Recommender / Cloud Functions.
+
+rules:
+
+  - rule:
+      name: compute-instance-underutilized
+      description: Detects GCP Compute Engine instances with consistently low CPU utilization (default threshold 5% average over 14 days). Idle or underutilized instances are the primary source of compute waste in GCP.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Cloud Monitoring Metric + GCP Recommender
+        metric: compute.googleapis.com/instance/cpu/utilization
+        tool: GCP Recommender (VM machine type recommender) / Cloud Monitoring
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/instance-usage
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: Average CPU utilization < 5% over last 14 days AND status is RUNNING
+        parameters:
+          cpu_threshold_percent: 5
+          evaluation_period_days: 14
+          instance_status:
+            - RUNNING
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag running Compute Engine instances with average CPU below 5% for 14+ days.
+          GCP Recommender's idle VM recommender automatically identifies these instances.
+          Recommended actions:
+          (1) Review GCP Recommender in the console (Navigation → Recommender → All Recommendations),
+          (2) Stop and delete the instance if the workload is no longer active,
+          (3) Right-size to a smaller machine type using gcloud compute instances set-machine-type,
+          (4) For dev/test, use scheduled start/stop via Cloud Scheduler + Cloud Functions.
+        estimated_savings: Up to 100% of instance cost if deleted; 40-60% if right-sized.
+
+  - rule:
+      name: compute-instance-stopped-long-term
+      description: Detects Compute Engine instances in a TERMINATED (stopped) state for more than 30 days. Stopped instances do not incur compute charges but continue to bill for attached persistent disks and reserved external IPs.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Cloud Asset Inventory + Cloud Monitoring
+        tool: Cloud Asset Inventory / GCP Recommender
+        reference: https://cloud.google.com/compute/docs/instances/instance-life-cycle
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: status is TERMINATED AND lastStartTimestamp older than threshold
+        parameters:
+          stopped_days_threshold: 30
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine instances stopped (TERMINATED) for more than 30 days.
+          While compute billing pauses, attached persistent disks and reserved static external IPs
+          continue to incur charges.
+          Recommended actions:
+          (1) Create a final disk snapshot and delete the instance and disks if no longer needed,
+          (2) Tag the instance with a planned restart date if intentionally stopped,
+          (3) Automate detection and notification using a Cloud Function triggered by Cloud Scheduler,
+          (4) Use instance labels (finops-status=pending-deletion) to track cleanup status.
+        estimated_savings: Persistent disk (~$0.04/GB/month SSD) + external IP ($0.01/hour when idle).
+
+  - rule:
+      name: compute-instance-right-sizing-over-provisioned
+      description: Detects GCP Compute Engine instances flagged by GCP Recommender as over-provisioned — instances where a smaller machine type would fully satisfy the workload's resource requirements.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: GCP Recommender — Machine Type Recommender
+        recommender_id: google.compute.instance.MachineTypeRecommender
+        tool: GCP Recommender
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/instance-machine-type
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: GCP Recommender has an active CHANGE_MACHINE_TYPE recommendation with cost reduction
+        parameters:
+          min_savings_percent: 10
+          recommendation_state: ACTIVE
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag instances with active GCP Recommender machine type recommendations.
+          The recommender analyzes 8 weeks of CPU, memory, GPU, and network metrics
+          to suggest the optimal machine type.
+          Recommended actions:
+          (1) View recommendations: gcloud recommender recommendations list
+              --recommender=google.compute.instance.MachineTypeRecommender,
+          (2) Stop the instance and change machine type:
+              gcloud compute instances set-machine-type INSTANCE_NAME --machine-type NEW_TYPE,
+          (3) Update Terraform/Deployment Manager IaC to use the new machine type,
+          (4) Apply recommendations programmatically via Recommender API for at-scale automation.
+        estimated_savings: 20-50% of instance cost depending on degree of over-provisioning.
+
+  - rule:
+      name: compute-instance-previous-generation
+      description: Detects Compute Engine instances using the N1 (first-generation) machine family when equivalent N2, N2D, N4, C3, or C4 instances offer better price-performance for the same workload.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: Machine type series check via GCP API
+        tool: GCP Recommender / Cloud Asset Inventory
+        reference: https://cloud.google.com/compute/docs/machine-resource
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: machineType starts with n1- AND GCP Recommender suggests migration to n2/n4/c3
+        parameters:
+          previous_generation_prefixes:
+            - n1-
+          current_generation_alternatives:
+            - n2-
+            - n2d-
+            - n4-
+            - c3-
+            - c4-
+            - t2d-
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag instances running N1-series machines where current-gen alternatives exist.
+          N2, N2D (AMD), N4, C3, and C4 machines deliver better price-performance:
+            - N2 vs N1: ~20% better performance, similar price
+            - N2D (AMD EPYC): up to 53% lower price than N1
+            - C3/C4: optimal for compute-intensive workloads with Intel's latest CPUs
+          Recommended actions:
+          (1) Validate application compatibility with new machine type,
+          (2) For Linux workloads, N2D (AMD) offers the best cost-performance balance,
+          (3) Change machine type: gcloud compute instances set-machine-type,
+          (4) For custom machine types, also evaluate if standard sizes suffice.
+        estimated_savings: 10-53% per instance depending on target machine family.
+
+  - rule:
+      name: compute-instance-missing-required-labels
+      description: Detects Compute Engine instances missing mandatory cost allocation labels. GCP uses labels to attribute costs in Billing reports and Budget alerts. Missing labels make cost attribution to teams or products impossible.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: cost_visibility
+      source:
+        type: GCP Cloud Asset Inventory — label check
+        tool: Cloud Asset Inventory / Organization Policy / BigQuery Billing Export
+        reference: https://cloud.google.com/resource-manager/docs/creating-managing-labels
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: Instance labels do not include all required label keys
+        parameters:
+          required_labels:
+            - cost-center
+            - owner
+            - environment
+            - team
+            - project
+            - application
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag Compute Engine instances missing mandatory cost allocation labels.
+          GCP labels are the primary mechanism for cost attribution in:
+            - Cloud Billing reports and BigQuery billing export,
+            - Budget alert scoping,
+            - GCP Recommender team-level insights.
+          Recommended actions:
+          (1) Apply labels immediately: gcloud compute instances add-labels INSTANCE_NAME
+              --labels=cost-center=eng,environment=prod,team=platform,
+          (2) Use Organization Policy constraints/compute.restrictCloudArmor or custom constraints
+              to enforce label presence on resource creation,
+          (3) Export billing data to BigQuery and analyze label coverage with SQL queries,
+          (4) Use Terraform's default_labels provider feature to apply labels uniformly.
+        estimated_savings: Indirect — enables accurate cost showback, chargeback, and accountability.
+
+  - rule:
+      name: compute-instance-low-cud-coverage
+      description: Detects when GCP project or billing account Committed Use Discount (CUD) coverage for Compute Engine falls below the target threshold. Low coverage means excess on-demand spend that could be committed at a discount.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: rate_optimization
+      source:
+        type: Cloud Billing CUD Coverage Report
+        tool: Cloud Billing / Recommender (commitments)
+        reference: https://cloud.google.com/billing/docs/how-to/cud-analysis-resource-based
+      condition:
+        resource_type: billing_account_or_project
+        check: CUD coverage percentage < target threshold for Compute Engine over trailing 30 days
+        parameters:
+          coverage_threshold_percent: 70
+          evaluation_period_days: 30
+          commitment_types:
+            - MEMORY_OPTIMIZED
+            - GENERAL_PURPOSE_N1
+            - GENERAL_PURPOSE_N2
+            - COMPUTE_OPTIMIZED
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag projects with Compute Engine CUD coverage below 70%.
+          GCP Committed Use Discounts offer:
+            - Resource-based CUDs: up to 57% discount for 1-year, 70% for 3-year (vCPU + memory)
+            - Spend-based CUDs: up to 17% for 1-year, 22% for 3-year (any machine type)
+          On-demand is the most expensive pricing tier.
+          Recommended actions:
+          (1) Review GCP Recommender CUD recommendations in the Billing console,
+          (2) Purchase resource-based CUDs for stable, long-running workloads (N2, C3),
+          (3) Purchase spend-based CUDs for workloads with variable machine types,
+          (4) Note: Sustained Use Discounts (SUDs) apply automatically for N1 — do not
+              double-commit with resource CUDs on N1 workloads.
+        estimated_savings: Up to 70% on committed baseline compute workloads.
+
+  - rule:
+      name: compute-instance-spot-opportunity
+      description: Detects non-production or fault-tolerant Compute Engine instances running on on-demand pricing that could use Spot VMs (formerly Preemptible VMs) for major cost savings.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: rate_optimization
+      source:
+        type: Label-based policy + scheduling attribute check
+        tool: GCP Console / Terraform / gcloud CLI
+        reference: https://cloud.google.com/compute/docs/instances/spot
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: >
+          Instance has environment label in non-prod list AND
+          scheduling.provisioningModel is NOT SPOT
+        parameters:
+          non_prod_environment_labels:
+            - dev
+            - test
+            - sandbox
+            - batch
+            - ci
+            - qa
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag dev/test/batch instances not using GCP Spot VMs.
+          GCP Spot VMs use spare Compute capacity at up to 91% discount vs on-demand.
+          Spot VMs can be preempted with a 30-second shutdown notice.
+          Recommended actions:
+          (1) Evaluate workload tolerance for interruption (CI/CD pipelines, batch jobs,
+              dev environments, stateless microservices are ideal),
+          (2) Create Spot VMs: gcloud compute instances create INSTANCE_NAME
+              --provisioning-model=SPOT --instance-termination-action=STOP,
+          (3) Implement graceful shutdown scripts to handle preemption,
+          (4) Use Managed Instance Groups (MIGs) with auto-healing and spot fallback
+              to on-demand when spot capacity is unavailable.
+        estimated_savings: Up to 91% compared to on-demand for eligible workloads.
+
+  - rule:
+      name: compute-disk-unattached
+      description: Detects Compute Engine persistent disks in an unattached state (not associated with any instance). Unattached disks continue to bill at the full disk storage rate with no compute benefit.
+      cloud: gcp
+      provider: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Compute Engine API — disk.users field
+        tool: Cloud Asset Inventory / GCP Recommender (idle disk recommender)
+        reference: https://cloud.google.com/recommender/docs/recommenders/vms/idle-disk
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.users is empty (no instance references) AND disk.lastAttachTimestamp older than threshold
+        parameters:
+          min_unattached_days: 7
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine persistent disks unattached for more than 7 days.
+          GCP disk pricing: SSD PD ~$0.17/GB/month, Standard PD ~$0.04/GB/month.
+          Unattached disks also consume regional persistent disk quota unnecessarily.
+          Recommended actions:
+          (1) Identify the previous owner via disk.lastAttachTimestamp and labels,
+          (2) Create a snapshot for data recovery, then delete the disk:
+              gcloud compute disks delete DISK_NAME --zone=ZONE,
+          (3) GCP Recommender flags idle disks automatically — review the Idle Resources section,
+          (4) Enforce disk cleanup policies via Cloud Functions + Cloud Scheduler.
+        estimated_savings: SSD PD ~$0.17/GB/month × disk size per deleted disk.
+
+  - rule:
+      name: compute-snapshot-stale
+      description: Detects Compute Engine disk snapshots older than the retention threshold that are not part of a snapshot schedule or Cloud Backup policy. Stale snapshots consume Cloud Storage at the full snapshot rate indefinitely.
+      cloud: gcp
+      provider: gcp
+      resource: disk_snapshot
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Compute Engine API — snapshot.creationTimestamp
+        tool: Cloud Asset Inventory / Snapshot schedules
+        reference: https://cloud.google.com/compute/docs/disks/scheduled-snapshots
+      condition:
+        resource_type: compute.googleapis.com/Snapshot
+        check: snapshot.creationTimestamp older than retention threshold AND not part of a snapshot schedule
+        parameters:
+          retention_days: 90
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag Compute Engine snapshots older than 90 days not managed by a snapshot schedule.
+          GCP snapshot storage: ~$0.026/GB/month (multi-region) — only changed blocks are stored,
+          but over time snapshots can accumulate significant size.
+          Recommended actions:
+          (1) Attach snapshot schedules to all disks for automated retention:
+              gcloud compute resource-policies create snapshot-schedule POLICY_NAME
+              --max-retention-days=90,
+          (2) Delete stale manual snapshots:
+              gcloud compute snapshots delete SNAPSHOT_NAME,
+          (3) Label snapshots with creation context (why taken) and expiry date,
+          (4) Use Cloud Functions to enforce snapshot retention policies on manual snapshots.
+        estimated_savings: ~$0.026/GB/month per deleted snapshot (multi-region).
+
+  - rule:
+      name: compute-external-ip-unused
+      description: Detects GCP External (static) IP addresses reserved in a project that are not attached to any Compute Engine instance, forwarding rule, or Cloud NAT gateway. Idle reserved IPs incur charges.
+      cloud: gcp
+      provider: gcp
+      resource: network
+      service: compute_engine
+      finops_category: waste_elimination
+      source:
+        type: Compute Engine API — address.status
+        tool: Cloud Asset Inventory / gcloud compute addresses list
+        reference: https://cloud.google.com/compute/docs/ip-addresses/reserve-static-external-ip-address
+      condition:
+        resource_type: compute.googleapis.com/Address
+        check: address.status is RESERVED (not IN_USE) AND address.addressType is EXTERNAL
+        parameters:
+          min_idle_days: 7
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag static external IP addresses reserved but not attached to any resource for 7+ days.
+          GCP charges $0.01/hour (~$7.30/month) for each unused reserved static external IP.
+          Recommended actions:
+          (1) Release unused IPs: gcloud compute addresses delete ADDRESS_NAME --region=REGION,
+          (2) Use ephemeral IPs instead of static where persistence across reboots is not needed,
+          (3) Route external traffic through Cloud Load Balancing with a single IP rather than
+              per-instance static IPs,
+          (4) Review with the owning team before releasing to avoid disrupting planned use.
+        estimated_savings: ~$7.30/month per idle static external IP.
+
+  - rule:
+      name: compute-instance-custom-machine-type-optimization
+      description: Detects Compute Engine instances using custom machine types where a standard machine type would be more cost-effective. Custom machine types sometimes result in higher costs than equivalent standard types.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: GCP Recommender — Machine Type Recommender
+        tool: GCP Recommender / Cloud Billing Analysis
+        reference: https://cloud.google.com/compute/docs/instances/creating-instance-with-custom-machine-type
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: >
+          Instance uses a custom machine type AND GCP Recommender suggests a standard
+          machine type with equal or lower cost for the same resource allocation
+        parameters:
+          custom_machine_type_pattern: "custom-"
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag instances using custom machine types where a standard type is cheaper.
+          Custom machine types carry a +5% premium per vCPU compared to predefined types
+          for most families. In some cases, a slightly larger standard type costs the same
+          or less than a custom type.
+          Recommended actions:
+          (1) Compare custom type cost vs nearest standard type using the GCP Pricing Calculator,
+          (2) Use GCP Recommender machine type recommendations to identify alternatives,
+          (3) For memory-optimized workloads, evaluate M2 or M3 standard machine types,
+          (4) Prefer extended memory (custom-N-vCPU-MEMGB-ext) only when truly necessary —
+              extended memory adds an additional premium.
+        estimated_savings: 5-15% per instance by switching from custom to standard machine types.
+
+  - rule:
+      name: compute-instance-sustained-use-vs-cud
+      description: Detects Compute Engine instances that are receiving Sustained Use Discounts (SUDs) and running almost all month, which are strong candidates for Committed Use Discounts (CUDs) to achieve deeper savings.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: rate_optimization
+      source:
+        type: Cloud Billing Export + GCP Recommender (CUD recommender)
+        tool: GCP Recommender / Cloud Billing
+        reference: https://cloud.google.com/billing/docs/how-to/cud-analysis-resource-based
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: >
+          Instance N1/N2 machine type has been running > 80% of the month for 3+ consecutive months
+          AND no CUD covers the instance's vCPU + memory resources
+        parameters:
+          monthly_usage_threshold_percent: 80
+          consecutive_months_evaluation: 3
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag instances running 80%+ of the month for 3+ months without CUD coverage.
+          These instances are paying on-demand rates with partial SUD credit,
+          when a 1-year CUD would provide deeper savings:
+            - On-demand N2 (post-SUD): ~25% discount
+            - 1-year resource CUD N2: ~57% discount total
+            - 3-year resource CUD N2: ~70% discount total
+          Note: SUDs do NOT stack with resource-based CUDs for the same machine type.
+          A CUD replaces rather than adds to the SUD.
+          Recommended actions:
+          (1) Review GCP Recommender CUD recommendations for specific resource commitments,
+          (2) Purchase 1-year resource-based CUDs for each stable machine family/region combo,
+          (3) For N1 workloads already getting SUD, migrate to N2 first (better base pricing)
+              then apply CUDs,
+          (4) Monitor CUD utilization monthly in the Cloud Billing console.
+        estimated_savings: Additional 30-45% on top of current SUD for committed workloads.

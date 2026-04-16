@@ -1,0 +1,43 @@
+rules:
+  - rule:
+      name: s3-glacier-restore-cost-monitoring
+      description: >
+        Detects when S3 Glacier or Glacier Deep Archive retrieval costs appear in the AWS bill
+        without corresponding data lifecycle review. Frequent restores from Glacier tiers can
+        make archival storage more expensive than staying in Standard-IA, negating the purpose
+        of archiving. Retrieval pricing must be monitored proactively.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: AWS Cost Explorer — S3 Retrieval Cost Analysis
+        tool: AWS Cost Explorer / S3 Storage Lens
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/restoring-objects.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: >
+          S3 Glacier or Deep Archive retrieval charges in the current billing period
+          exceed threshold OR retrieval frequency for archived objects exceeds expected pattern
+        parameters:
+          monthly_retrieval_cost_threshold_usd: 50
+          retrieval_types_flagged:
+            - Expedited
+            - Bulk
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag accounts with notable Glacier retrieval costs as they may indicate
+          data was archived too aggressively.
+          Glacier retrieval pricing:
+            - Glacier Instant Retrieval:   $0.03/GB (milliseconds)
+            - Glacier Flexible Retrieval:  $0.01/GB Standard (3-5h), $0.03/GB Expedited (1-5min)
+            - Glacier Deep Archive:        $0.02/GB Standard (12h), $0.05/GB Bulk
+          Recommended actions:
+          (1) If data is retrieved frequently (>monthly), promote it to Standard-IA instead,
+          (2) For one-off restores, use Bulk retrieval to minimize per-GB retrieval cost,
+          (3) Review lifecycle policies to ensure archive thresholds match actual data access patterns,
+          (4) Set up AWS Budgets alerts specifically for S3 Glacier retrieval spend to detect spikes early.
+        estimated_savings: Avoiding unnecessary retrievals; $0.01-$0.05/GB per retrieval avoided.

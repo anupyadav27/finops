@@ -1,0 +1,42 @@
+rules:
+  - rule:
+      name: disk-no-snapshot-schedule
+      description: >
+        Detects Compute Engine persistent disks (above a size threshold) that are not covered
+        by any automated snapshot schedule resource policy. Disks without an automated schedule
+        rely on manual snapshots, which are often missed or forgotten, creating both data
+        protection gaps and potential one-time costs from manual recovery operations.
+      provider: gcp
+      cloud: gcp
+      resource: disk
+      service: compute_engine
+      finops_category: cost_visibility
+      source:
+        type: Compute Engine API — disk.resourcePolicies field
+        tool: Cloud Asset Inventory / gcloud compute disks describe
+        reference: https://cloud.google.com/compute/docs/disks/scheduled-snapshots
+      condition:
+        resource_type: compute.googleapis.com/Disk
+        check: disk.resourcePolicies is empty AND disk.sizeGb >= threshold
+        parameters:
+          min_disk_size_gb: 50
+          check_resource_policies: true
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag Compute Engine disks >= 50 GB with no automated snapshot schedule.
+          Without snapshot schedules, data protection depends on manual operations that
+          are easily forgotten, and unplanned disk failures can lead to expensive recovery.
+          Snapshot cost: ~$0.026/GB/month (multi-region), only incremental blocks charged.
+          Recommended actions:
+          (1) Create a snapshot schedule resource policy:
+              gcloud compute resource-policies create snapshot-schedule POLICY_NAME
+              --region=REGION --max-retention-days=30 --start-time=03:00 --daily-schedule,
+          (2) Attach the schedule to the disk:
+              gcloud compute disks add-resource-policies DISK_NAME --zone=ZONE
+              --resource-policies=POLICY_NAME,
+          (3) Use a snapshot retention of 7-30 days depending on RPO requirements,
+          (4) For regional disks, use multi-region snapshot storage for geographic redundancy,
+          (5) Apply schedules at scale via Terraform or Deployment Manager to all production disks.
+        estimated_savings: Avoids unplanned recovery costs; snapshot cost is ~$2.60/month per 100 GB.

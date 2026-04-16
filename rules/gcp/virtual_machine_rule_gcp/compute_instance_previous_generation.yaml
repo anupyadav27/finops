@@ -1,0 +1,46 @@
+rules:
+  - rule:
+      name: compute-instance-previous-generation
+      description: Detects Compute Engine instances using the N1 (first-generation) machine family when equivalent N2, N2D, N4, C3, or C4 instances offer better price-performance for the same workload.
+      cloud: gcp
+      provider: gcp
+      resource: vm
+      service: compute_engine
+      finops_category: right_sizing
+      source:
+        type: Machine type series check via GCP API
+        tool: GCP Recommender / Cloud Asset Inventory
+        reference: https://cloud.google.com/compute/docs/machine-resource
+      condition:
+        resource_type: compute.googleapis.com/Instance
+        check: machineType starts with n1- AND GCP Recommender suggests migration to n2/n4/c3
+        parameters:
+          previous_generation_prefixes:
+            - n1-
+          current_generation_alternatives:
+            - n2-
+            - n2d-
+            - n4-
+            - c3-
+            - c4-
+            - t2d-
+        evaluate:
+          - field: metadata.machine_type
+            op: startswith_any
+            param: previous_generation_prefixes
+            on_null: skip
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag instances running N1-series machines where current-gen alternatives exist.
+          N2, N2D (AMD), N4, C3, and C4 machines deliver better price-performance:
+            - N2 vs N1: ~20% better performance, similar price
+            - N2D (AMD EPYC): up to 53% lower price than N1
+            - C3/C4: optimal for compute-intensive workloads with Intel's latest CPUs
+          Recommended actions:
+          (1) Validate application compatibility with new machine type,
+          (2) For Linux workloads, N2D (AMD) offers the best cost-performance balance,
+          (3) Change machine type: gcloud compute instances set-machine-type,
+          (4) For custom machine types, also evaluate if standard sizes suffice.
+        estimated_savings: 10-53% per instance depending on target machine family.

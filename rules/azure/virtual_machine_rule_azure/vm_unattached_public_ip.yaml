@@ -1,0 +1,31 @@
+rules:
+  - rule:
+      name: vm-unattached-public-ip
+      description: Detects Azure Public IP addresses allocated but not associated with any Virtual Machine NIC, Load Balancer, or Application Gateway. Unattached Public IPs incur idle reservation charges.
+      cloud: azure
+      provider: azure
+      resource: network
+      service: networking
+      finops_category: waste_elimination
+      source:
+        type: Azure Resource Manager — ipConfiguration property
+        tool: Azure Resource Graph / Azure Advisor
+        reference: https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/public-ip-addresses
+      condition:
+        resource_type: Microsoft.Network/publicIPAddresses
+        check: properties.ipConfiguration is null (not associated with any resource)
+        parameters:
+          min_idle_days: 7
+      action:
+        type: notify
+        severity: low
+        details: >
+          Flag Public IP addresses not associated with any Azure resource for more than 7 days.
+          Static Public IPs incur an idle reservation fee even when not attached.
+          Basic/Standard Static Public IP: ~$3.65/month when idle.
+          Recommended actions:
+          (1) Delete unneeded Public IPs from the Azure Portal or CLI: az network public-ip delete,
+          (2) Use dynamic Public IP allocation where static IPs are not required,
+          (3) If needed for future use, tag with a planned assignment date,
+          (4) Use Azure Policy to audit and report idle Public IP resources.
+        estimated_savings: ~$3.65/month per static idle Public IP.

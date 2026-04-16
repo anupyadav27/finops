@@ -1,0 +1,40 @@
+rules:
+  - rule:
+      name: s3-bucket-no-lifecycle-policy
+      description: >
+        Detects S3 buckets with no Lifecycle configuration. Without lifecycle rules, objects
+        accumulate indefinitely in S3 Standard storage at full price regardless of how
+        infrequently they are accessed. AWS Trusted Advisor flags buckets with no lifecycle
+        policies as a cost optimization opportunity.
+      provider: aws
+      cloud: aws
+      resource: storage
+      service: s3
+      finops_category: rate_optimization
+      source:
+        type: AWS Trusted Advisor + S3 API
+        check: S3 Bucket Lifecycle Optimization
+        tool: AWS Trusted Advisor / S3 Storage Lens / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html
+      condition:
+        resource_type: AWS::S3::Bucket
+        check: Bucket has no lifecycle configuration AND bucket age > threshold AND bucket size > threshold
+        parameters:
+          min_bucket_age_days: 30
+          min_bucket_size_gb: 1
+        evaluate:
+          - field: metadata.lifecycle_policy
+            op: is_false
+      action:
+        type: notify
+        severity: high
+        details: >
+          Flag S3 buckets with no lifecycle policies that are at least 30 days old.
+          Without lifecycle rules, data sits in S3 Standard ($0.023/GB/month) indefinitely.
+          Recommended lifecycle transitions:
+          (1) Move to S3 Standard-IA after 30 days ($0.0125/GB/month, 46% cheaper),
+          (2) Move to S3 Glacier Instant Retrieval after 90 days ($0.004/GB/month, 83% cheaper),
+          (3) Move to S3 Glacier Deep Archive after 180 days ($0.00099/GB/month, 96% cheaper),
+          (4) Add expiration rules for temporary or log objects (e.g., expire after 365 days).
+          Implement via S3 Console (Management → Lifecycle rules) or IaC (Terraform aws_s3_bucket_lifecycle_configuration).
+        estimated_savings: 46-96% of S3 storage cost depending on access frequency and tiering strategy.

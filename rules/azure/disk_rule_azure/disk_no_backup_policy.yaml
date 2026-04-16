@@ -1,0 +1,43 @@
+rules:
+  - rule:
+      name: disk-no-backup-policy
+      description: >
+        Detects Azure VM data disks above a size threshold that are not covered by an Azure
+        Backup policy. While this is primarily a resilience concern, unprotected disks that
+        suffer failures may incur large unexpected restore costs, additional disk charges for
+        recovery, and extended downtime costs. Azure Advisor surfaces low-cost backup
+        recommendations for unprotected disks.
+      provider: azure
+      cloud: azure
+      resource: disk
+      service: compute
+      finops_category: cost_visibility
+      source:
+        type: Azure Advisor High Availability Recommendation (cross-category cost impact)
+        tool: Azure Advisor / Azure Backup / Azure Policy
+        reference: https://learn.microsoft.com/en-us/azure/backup/backup-azure-vms-introduction
+      condition:
+        resource_type: Microsoft.Compute/disks
+        check: >
+          Disk is a data disk (lun >= 0) AND size >= threshold AND
+          not protected by an Azure Backup vault policy
+        parameters:
+          min_disk_size_gb: 64
+          check_backup_vault: true
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag data disks not covered by an Azure Backup policy.
+          Azure Backup for VM disks:
+            - Standard policy: LRS backup retention, compressed snapshot billing,
+            - Enhanced policy: instant restore via operational snapshots (higher short-term cost),
+          Without backup, disk failure forces recreation from source data, introducing
+          unplanned recovery costs and downtime.
+          Recommended actions:
+          (1) Enable Azure Backup for VMs (protects all disks attached to the VM),
+          (2) Define backup policies with appropriate retention (daily/weekly/monthly),
+          (3) For cost-sensitive large disks, enable backup selective disk exclusion to skip
+              temporary/scratch data disks that don't need backup,
+          (4) Use Azure Policy to audit VMs without backup coverage and remediate at scale.
+        estimated_savings: Avoids unplanned recovery and recreation costs; backup cost is ~$0.005/GB/month.

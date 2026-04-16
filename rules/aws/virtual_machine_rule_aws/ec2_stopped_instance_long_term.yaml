@@ -1,0 +1,38 @@
+rules:
+  - rule:
+      name: ec2-stopped-instance-long-term
+      description: Detects EC2 instances stopped for more than 30 days. Stopped instances do not incur compute charges but continue to accrue costs for attached EBS volumes and any associated Elastic IPs.
+      cloud: aws
+      provider: aws
+      resource: vm
+      service: ec2
+      finops_category: waste_elimination
+      source:
+        type: AWS Config Managed Rule
+        identifier: EC2_STOPPED_INSTANCE
+        tool: AWS Config / AWS Cost Explorer
+        reference: https://docs.aws.amazon.com/config/latest/developerguide/ec2-stopped-instance.html
+      condition:
+        resource_type: AWS::EC2::Instance
+        check: Instance state is stopped AND state transition time exceeds threshold
+        parameters:
+          stopped_days_threshold: 30
+        evaluate:
+          - field: metadata.state
+            op: eq
+            value: stopped
+          - field: metadata.stopped_days
+            op: gt
+            param: stopped_days_threshold
+            on_null: pass
+      action:
+        type: notify
+        severity: medium
+        details: >
+          Flag EC2 instances stopped for more than 30 days. While compute billing is paused,
+          attached EBS volumes and reserved Elastic IPs continue to incur charges.
+          Recommended actions:
+          (1) Create a snapshot and terminate the instance if no longer needed,
+          (2) Tag with a planned restart date if intentionally stopped,
+          (3) Automate lifecycle cleanup using AWS Lambda + EventBridge.
+        estimated_savings: EBS gp3 storage ~$0.08/GB/month + any EIP idle charges.
